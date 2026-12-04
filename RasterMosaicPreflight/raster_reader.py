@@ -119,7 +119,7 @@ def crs_identifiers(wkt):
     # 强制传统 GIS 轴序（东-北），避免经纬度轴序差异造成误判
     try:
         srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 # nosec B110 - 旧版 GDAL 无此方法时退回默认轴序
         pass
 
     name = srs.GetName() or ""
@@ -127,7 +127,7 @@ def crs_identifiers(wkt):
     try:
         auth = srs.GetAuthorityName(None) or ""
         code = srs.GetAuthorityCode(None) or ""
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 # nosec B110 - 取不到授权码时 authid 留空
         pass
     authid = "{}:{}".format(auth, code) if (auth and code) else ""
 
@@ -293,7 +293,7 @@ def make_key(source):
     s = s.replace("\\", "/")
     try:
         s = os.path.abspath(s)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 # nosec B110 - abspath 失败时沿用原路径
         pass
     return os.path.normcase(s)
 

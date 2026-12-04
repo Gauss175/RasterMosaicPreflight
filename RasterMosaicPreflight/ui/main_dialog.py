@@ -41,11 +41,11 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox, QTableWidgetItem, QVBoxLayout, QListWidget, QLabel,
 )
 
-from qgis.core import QgsMapLayer, QgsProject
+from qgis.core import QgsProject
 
 from ..raster_reader import read_raster, read_from_layer, iter_project_rasters
 from ..raster_checker import (
-    CHECK_ITEMS, ITEM_LABELS, STATUS_PASS, STATUS_WARNING, STATUS_INCOMPAT,
+    STATUS_PASS, STATUS_WARNING, STATUS_INCOMPAT,
     STATUS_FAILED, STATUS_SKIPPED, CheckConfig, RasterChecker,
 )
 from .. import report_exporter
@@ -712,7 +712,7 @@ class MainDialog(QDialog):
             canvas = self.iface.mapCanvas()
             canvas.setExtent(layer.extent())
             canvas.refresh()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 # nosec B110 - 无画布/无界面时静默跳过预览
             pass
 
     # ==============================================================
@@ -825,7 +825,7 @@ class MainDialog(QDialog):
             folder = path if os.path.isdir(path) else os.path.dirname(path)
             if folder:
                 QgsSettings().setValue("RasterMosaicPreflight/last_dir", folder)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 # nosec B110 - 设置写入失败不影响主流程
             pass
 
 
