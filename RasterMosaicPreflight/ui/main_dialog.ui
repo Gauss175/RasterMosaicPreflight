@@ -1,0 +1,575 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>RasterMosaicPreflightDialog</class>
+ <widget class="QDialog" name="RasterMosaicPreflightDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1180</width>
+    <height>780</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>栅格拼接前属性检查</string>
+  </property>
+  <layout class="QVBoxLayout" name="mainLayout">
+   <item>
+    <widget class="QLabel" name="lblTitle">
+     <property name="text">
+      <string>栅格拼接前属性检查（只读，不修改任何原始数据）</string>
+     </property>
+     <property name="textFormat">
+      <enum>Qt::PlainText</enum>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QSplitter" name="splitterMain">
+     <property name="orientation">
+      <enum>Qt::Horizontal</enum>
+     </property>
+     <widget class="QWidget" name="leftPanel">
+      <layout class="QVBoxLayout" name="leftLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QGroupBox" name="gbSource">
+         <property name="title">
+          <string>A. 数据选择</string>
+         </property>
+         <layout class="QVBoxLayout" name="sourceLayout">
+          <item>
+           <layout class="QHBoxLayout" name="sourceButtons">
+            <item>
+             <widget class="QPushButton" name="btnAddProjectLayers">
+              <property name="text">
+               <string>从工程图层添加</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnAddFiles">
+              <property name="text">
+               <string>添加栅格文件</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="sourceButtons2">
+            <item>
+             <widget class="QPushButton" name="btnAddFolder">
+              <property name="text">
+               <string>扫描文件夹</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnRemove">
+              <property name="text">
+               <string>移除选中</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnClear">
+              <property name="text">
+               <string>清空列表</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="QLabel" name="lblSourceHint">
+            <property name="text">
+             <string>支持选择多个工程栅格图层，或导入 .tif / .tiff 文件。</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="gbList">
+         <property name="title">
+          <string>B. 待检查列表</string>
+         </property>
+         <layout class="QVBoxLayout" name="listLayout">
+          <item>
+           <widget class="QTableWidget" name="tblLayers">
+            <property name="selectionBehavior">
+             <enum>QAbstractItemView::SelectRows</enum>
+            </property>
+            <property name="selectionMode">
+             <enum>QAbstractItemView::ExtendedSelection</enum>
+            </property>
+            <property name="alternatingRowColors">
+             <bool>true</bool>
+            </property>
+            <property name="editTriggers">
+             <set>QAbstractItemView::NoEditTriggers</set>
+            </property>
+            <column>
+             <property name="text">
+              <string>图层名称</string>
+             </property>
+            </column>
+            <column>
+             <property name="text">
+              <string>数据源路径</string>
+             </property>
+            </column>
+            <column>
+             <property name="text">
+              <string>读取状态</string>
+             </property>
+            </column>
+           </widget>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="baselineLayout">
+            <item>
+             <widget class="QLabel" name="lblBaseline">
+              <property name="text">
+               <string>基准图层：</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cmbBaseline">
+              <property name="toolTip">
+               <string>所有检查项都以该图层为参照进行两两比较。改变基准会得到不同的比较视角。</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="rightPanel">
+      <layout class="QVBoxLayout" name="rightLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QGroupBox" name="gbRules">
+         <property name="title">
+          <string>C. 检查规则</string>
+         </property>
+         <layout class="QGridLayout" name="rulesLayout">
+          <item row="0" column="0">
+           <widget class="QCheckBox" name="chkCrs">
+            <property name="text">
+             <string>坐标系（CRS）</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QCheckBox" name="chkResolution">
+            <property name="text">
+             <string>像元分辨率</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="2">
+           <widget class="QCheckBox" name="chkBandCount">
+            <property name="text">
+             <string>波段数量</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="3">
+           <widget class="QCheckBox" name="chkDtype">
+            <property name="text">
+             <string>波段数据类型</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QCheckBox" name="chkNodata">
+            <property name="text">
+             <string>NoData 值</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QCheckBox" name="chkExtent">
+            <property name="text">
+             <string>空间范围（交集）</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="2">
+           <widget class="QCheckBox" name="chkGrid">
+            <property name="text">
+             <string>像元网格对齐</string>
+            </property>
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="3">
+           <widget class="QPushButton" name="btnSelectAllItems">
+            <property name="text">
+             <string>全选 / 全不选</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="lblResTol">
+            <property name="text">
+             <string>分辨率相对容差：</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="1">
+           <widget class="QDoubleSpinBox" name="spnResRelTol">
+            <property name="decimals">
+             <number>8</number>
+            </property>
+            <property name="maximum">
+             <double>1.000000000000000</double>
+            </property>
+            <property name="value">
+             <double>0.00000100</double>
+            </property>
+            <property name="toolTip">
+             <string>判断两个像元大小是否相等时允许的相对误差。默认 1e-6，用于吸收重投影/格式转换带来的浮点抖动，不用于判断"近似分辨率"。</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="2">
+           <widget class="QLabel" name="lblGridTol">
+            <property name="text">
+             <string>网格偏移容差：</string>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="3">
+           <widget class="QDoubleSpinBox" name="spnGridTol">
+            <property name="decimals">
+             <number>6</number>
+            </property>
+            <property name="maximum">
+             <double>100000.000000000000000</double>
+            </property>
+            <property name="value">
+             <double>0.001000</double>
+            </property>
+            <property name="toolTip">
+             <string>判断网格原点偏移是否为像元大小整数倍时允许的余量，单位为图层的坐标单位（通常为米）。默认 0.001。</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="gbResult">
+         <property name="title">
+          <string>D. 检查结果</string>
+         </property>
+         <layout class="QVBoxLayout" name="resultLayout">
+          <item>
+           <widget class="QTabWidget" name="tabResult">
+            <property name="currentIndex">
+             <number>0</number>
+            </property>
+            <widget class="QWidget" name="tabCheckPage">
+             <attribute name="title">
+              <string>检查结果</string>
+             </attribute>
+             <layout class="QVBoxLayout" name="checkPageLayout">
+              <item>
+               <layout class="QHBoxLayout" name="filterLayout">
+                <item>
+                 <widget class="QLabel" name="lblFilter">
+                  <property name="text">
+                   <string>显示：</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QComboBox" name="cmbFilter"/>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="btnDetail">
+                  <property name="text">
+                   <string>查看详情</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <spacer name="filterSpacer">
+                  <property name="orientation">
+                   <enum>Qt::Horizontal</enum>
+                  </property>
+                  <property name="sizeHint" stdset="0">
+                   <size>
+                    <width>40</width>
+                    <height>20</height>
+                   </size>
+                  </property>
+                 </spacer>
+                </item>
+               </layout>
+              </item>
+              <item>
+               <widget class="QTableWidget" name="tblResults">
+                <property name="alternatingRowColors">
+                 <bool>true</bool>
+                </property>
+                <property name="selectionBehavior">
+                 <enum>QAbstractItemView::SelectRows</enum>
+                </property>
+                <property name="editTriggers">
+                 <set>QAbstractItemView::NoEditTriggers</set>
+                </property>
+                <column>
+                 <property name="text">
+                  <string>图层名称</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>检查项</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>检查状态</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>本图层取值</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>基准取值</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>异常原因 / 说明</string>
+                 </property>
+                </column>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+            <widget class="QWidget" name="tabInfoPage">
+             <attribute name="title">
+              <string>图层基础信息</string>
+             </attribute>
+             <layout class="QVBoxLayout" name="infoPageLayout">
+              <item>
+               <widget class="QTableWidget" name="tblInfo">
+                <property name="alternatingRowColors">
+                 <bool>true</bool>
+                </property>
+                <property name="selectionBehavior">
+                 <enum>QAbstractItemView::SelectRows</enum>
+                </property>
+                <property name="editTriggers">
+                 <set>QAbstractItemView::NoEditTriggers</set>
+                </property>
+                <column>
+                 <property name="text">
+                  <string>图层名称</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>坐标系</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>CRS 名称</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>像元 X</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>像元 Y</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>列数</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>行数</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>波段数</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>波段数据类型</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>NoData</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>空间范围</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>文件格式</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>文件大小</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>读取状态</string>
+                 </property>
+                </column>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <layout class="QVBoxLayout" name="bottomLayout">
+     <item>
+      <widget class="QLabel" name="lblOverall">
+       <property name="text">
+        <string>尚未执行检查。</string>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="lblStatus">
+       <property name="text">
+        <string/>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <layout class="QHBoxLayout" name="bottomButtons">
+       <item>
+        <spacer name="bottomSpacer">
+         <property name="orientation">
+          <enum>Qt::Horizontal</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>40</width>
+           <height>20</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+       <item>
+        <widget class="QProgressBar" name="progressBar">
+         <property name="maximumSize">
+          <size>
+           <width>180</width>
+           <height>16777215</height>
+          </size>
+         </property>
+         <property name="value">
+          <number>0</number>
+         </property>
+         <property name="textVisible">
+          <bool>false</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btnRun">
+         <property name="text">
+          <string>执行检查</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btnExport">
+         <property name="text">
+          <string>导出 CSV</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btnClose">
+         <property name="text">
+          <string>关闭</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

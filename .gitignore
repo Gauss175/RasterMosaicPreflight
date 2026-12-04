@@ -1,0 +1,39 @@
+# Python 字节码
+__pycache__/
+*.py[cod]
+*.pyo
+*$py.class
+
+# 构建产物（安装包通过 GitHub Releases 分发，不入库）
+dist/
+build/
+
+# 打包/备份残留
+*.bak
+*.orig
+*.rej
+*.log
+~$*
+
+# 编辑器与 IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# 本地开发产物
+backup/
+temp_qgis_profile/
+output/
+
+# 测试运行产生的 CSV 报告（sample_data/readme_manifest.csv 是样本清单，需要保留）
+/raster_preflight_*.csv
+*.检查报告.csv
+
+# 手动运行测试脚本时可能落在样本目录里的中间报告
+sample_data/read_report.csv
+
+# GDAL 读取栅格时自动生成的旁车文件
+*.aux.xml

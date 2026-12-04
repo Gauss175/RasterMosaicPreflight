@@ -1,0 +1,842 @@
+# -*- coding: utf-8 -*-
+#
+# Raster Mosaic Preflight - 栅格拼接前检查 QGIS 插件
+# Copyright (C) 2026 BinBin
+#
+# 本程序是自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证
+# （第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
+#
+# 本程序基于"有用"的目的分发，但不提供任何担保；甚至不提供适销性或
+# 特定用途适用性的默示担保。详见 GNU 通用公共许可证。
+#
+# 你应当已随本程序收到 GNU 通用公共许可证的副本；如果没有，
+# 请参见 <https://www.gnu.org/licenses/>。
+#
+"""
+main_dialog.py
+=================================================================
+主界面逻辑：负责用户交互与三个模块的串联。
+
+职责边界（刻意划清，避免算法与界面互相污染）：
+    * raster_reader.read_raster / read_from_layer  —— 只负责读数据
+    * raster_checker.RasterChecker                  —— 只负责判定
+    * report_exporter.write_csv                     —— 只负责导出
+    * 本文件                                        —— 只负责把结果摆到界面上
+
+因此本文件里**没有任何栅格计算或规则判断**，全部通过调用上面三个模块完成。
+这样算法层可以在没有 QGIS 界面的环境里被单独测试（见 tools/test_checker.py）。
+
+界面文件是 ui/main_dialog.ui（Qt Designer 格式），运行时用 uic.loadUi 加载，
+而不是把它编译成 Python。原因：需求 5.2 明确要求目录里保留 .ui 文件，
+保留 .ui 也便于后续用 Designer 直接改布局而不用改代码。
+"""
+
+import os
+
+from qgis.PyQt import uic
+from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QBrush, QColor
+from qgis.PyQt.QtWidgets import (
+    QApplication, QDialog, QDialogButtonBox, QFileDialog, QListWidgetItem,
+    QMessageBox, QTableWidgetItem, QVBoxLayout, QListWidget, QLabel,
+)
+
+from qgis.core import QgsMapLayer, QgsProject
+
+from ..raster_reader import read_raster, read_from_layer, iter_project_rasters
+from ..raster_checker import (
+    CHECK_ITEMS, ITEM_LABELS, STATUS_PASS, STATUS_WARNING, STATUS_INCOMPAT,
+    STATUS_FAILED, STATUS_SKIPPED, CheckConfig, RasterChecker,
+)
+from .. import report_exporter
+
+UI_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       "main_dialog.ui")
+
+#: 状态配色（需求 3.2：通过=绿、警告=黄、不兼容=红、检查失败=灰）
+#: 用浅色背景 + 深色前景，保证在深浅两种 QGIS 主题下文字都清晰可读。
+STATUS_STYLE = {
+    STATUS_PASS: (QColor("#e8f6ec"), QColor("#1a7a3c")),
+    STATUS_WARNING: (QColor("#fdf3d8"), QColor("#8a6100")),
+    STATUS_INCOMPAT: (QColor("#fde9e7"), QColor("#a4271a")),
+    STATUS_FAILED: (QColor("#eceff1"), QColor("#4a5560")),
+    STATUS_SKIPPED: (QColor("#f4f6f8"), QColor("#5b6570")),
+}
+
+#: 支持的栅格后缀（需求 F01：.tif / .tiff；其余常见格式也一并放行，
+#: 因为 GDAL 能打开就说明可检查，硬性只放 tif 反而限制用户）
+RASTER_SUFFIXES = (".tif", ".tiff", ".img", ".vrt", ".jp2", ".png", ".bmp")
+
+
+class LayerPickerDialog(QDialog):
+    """工程栅格图层选择对话框（可多选）。
+
+    为什么不直接用 QgsMapLayerComboBox：
+        它一次只能选一个图层，而需求 F01 要求"可同时选择多个栅格图层"。
+    """
+
+    def __init__(self, parent=None):
+        QDialog.__init__(self, parent)
+        self.setWindowTitle("选择要检查的栅格图层")
+        self.resize(560, 420)
+
+        self._layers = []          # [(layer, display_text)]
+        self._list = QListWidget(self)
+        self._list.setSelectionMode(QListWidget.MultiSelection)
+
+        btn = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel,
+                               self)
+        btn.button(QDialogButtonBox.Ok).setText("添加所选")
+        btn.button(QDialogButtonBox.Cancel).setText("取消")
+        btn.accepted.connect(self.accept)
+        btn.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("勾选（按住 Ctrl / Shift 可多选）后点「添加所选」：",
+                                self))
+        layout.addWidget(self._list)
+        layout.addWidget(btn)
+
+    def set_layers(self, items):
+        """填充候选图层。items = [(layer_id, name, provider_type), ...]。"""
+        self._list.clear()
+        self._layers = []
+        project = QgsProject.instance()
+        for layer_id, name, ptype in items:
+            layer = project.mapLayer(layer_id)
+            if layer is None:
+                continue
+            note = "" if (ptype == "gdal" or not ptype) else "（{} 来源，无法检查）".format(ptype)
+            item = QListWidgetItem("{}{}".format(name, note))
+            item.setData(Qt.UserRole, layer_id)
+            self._list.addItem(item)
+            self._layers.append(layer_id)
+
+    def selected_layer_ids(self):
+        return [i.data(Qt.UserRole) for i in self._list.selectedItems()]
+
+
+class MainDialog(QDialog):
+    """插件主对话框。"""
+
+    def __init__(self, iface, parent=None):
+        # 优先用显式 parent；否则取 iface 的主窗口。
+        # iface 为 None 时（例如脚本化调用）退回无父窗口，
+        # 避免因 "iface 没有 mainWindow" 而直接抛 AttributeError。
+        if parent is None and iface is not None:
+            parent = iface.mainWindow()
+        QDialog.__init__(self, parent)
+        uic.loadUi(UI_PATH, self)
+
+        self.iface = iface
+        self.project = QgsProject.instance()
+
+        # --- 运行状态 --------------------------------------------------
+        self.infos = []            # list[RasterInfo]，顺序即列表顺序
+        self._rows = []            # list[CheckResult]，当前检查结果
+        self._verdicts = []        # list[LayerVerdict]
+        self._context = None       # 报告上下文（导出用）
+        self._checked = False      # 是否已成功执行过一次检查
+        self._busy = False         # 防止重复提交（需求 E：检查期间避免重复提交）
+
+        self._setup_tables()
+        self._setup_filter()
+        self._connect_signals()
+
+        self.progressBar.setVisible(False)
+        self.btnExport.setEnabled(False)
+        self._update_baseline_combo()
+        self._update_overall_label()
+
+    # ==============================================================
+    # 初始化
+    # ==============================================================
+    def _setup_tables(self):
+        """设置表格的列宽策略与禁止编辑。"""
+        for table in (self.tblLayers, self.tblResults, self.tblInfo):
+            table.setEditTriggers(table.NoEditTriggers)
+            table.verticalHeader().setVisible(False)
+            table.setWordWrap(False)
+
+        # 结果表按内容自适应，但"异常原因"列允许很长，给它较大初值
+        header = self.tblResults.horizontalHeader()
+        header.setStretchLastSection(True)
+        for col in range(self.tblResults.columnCount() - 1):
+            self.tblResults.setColumnWidth(
+                col, [160, 110, 80, 150, 150, 300][col]
+                if col < 6 else 120)
+
+        self.tblLayers.setColumnWidth(0, 170)
+        self.tblLayers.setColumnWidth(1, 210)
+        self.tblLayers.setColumnWidth(2, 90)
+        self.tblLayers.horizontalHeader().setStretchLastSection(True)
+
+        self.tblInfo.horizontalHeader().setStretchLastSection(True)
+
+    def _setup_filter(self):
+        """结果过滤下拉框（需求 D：异常筛选可扩展）。"""
+        self.cmbFilter.clear()
+        self.cmbFilter.addItem("全部结果", "all")
+        self.cmbFilter.addItem("仅异常项（警告 / 不兼容 / 检查失败）", "bad")
+        self.cmbFilter.addItem("仅不兼容", STATUS_INCOMPAT)
+        self.cmbFilter.addItem("仅警告", STATUS_WARNING)
+        self.cmbFilter.addItem("仅检查失败", STATUS_FAILED)
+        self.cmbFilter.addItem("仅通过", STATUS_PASS)
+
+    def _connect_signals(self):
+        self.btnAddProjectLayers.clicked.connect(self.on_add_project_layers)
+        self.btnAddFiles.clicked.connect(self.on_add_files)
+        self.btnAddFolder.clicked.connect(self.on_add_folder)
+        self.btnRemove.clicked.connect(self.on_remove_selected)
+        self.btnClear.clicked.connect(self.on_clear)
+
+        self.cmbBaseline.currentIndexChanged.connect(self._on_baseline_changed)
+
+        self.btnSelectAllItems.clicked.connect(self.on_toggle_all_items)
+        self.spnResRelTol.valueChanged.connect(self._on_tolerance_changed)
+        self.spnGridTol.valueChanged.connect(self._on_tolerance_changed)
+
+        self.btnRun.clicked.connect(self.on_run_check)
+        self.btnExport.clicked.connect(self.on_export_csv)
+        self.btnDetail.clicked.connect(self.on_show_detail)
+        self.btnClose.clicked.connect(self.reject)
+        self.cmbFilter.currentIndexChanged.connect(self._refresh_result_table)
+        self.tblResults.itemSelectionChanged.connect(self._on_result_selected)
+
+    # ==============================================================
+    # A. 数据选择
+    # ==============================================================
+    def on_add_project_layers(self):
+        """从工程中添加栅格图层（多选）。"""
+        items = iter_project_rasters(self.project)
+        # 只保留尚未加入列表的图层，避免用户面对一堆"已存在"
+        existing = {(i.layer_id or "") for i in self.infos if i.layer_id}
+        items = [it for it in items if it[0] not in existing]
+        if not items:
+            QMessageBox.information(
+                self, "没有可添加的图层",
+                "工程中没有未加入列表的栅格图层。\n"
+                "请先把栅格数据拖入 QGIS 工程，或使用「添加栅格文件」。")
+            return
+
+        dlg = LayerPickerDialog(self)
+        dlg.set_layers(items)
+        if dlg.exec_() != QDialog.Accepted:
+            return
+        ids = dlg.selected_layer_ids()
+        if not ids:
+            return
+
+        layers = []
+        for lid in ids:
+            layer = self.project.mapLayer(lid)
+            if layer is not None:
+                layers.append(layer)
+        self._add_layers(layers)
+
+    def on_add_files(self):
+        """直接选择栅格文件（可多选），用于不在工程中的文件。"""
+        last_dir = self._last_dir()
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "选择栅格文件", last_dir,
+            "栅格文件 (*.tif *.tiff *.img *.vrt *.jp2);;所有文件 (*)")
+        if not paths:
+            return
+        self._remember_dir(paths[0])
+        self._add_paths(paths)
+
+    def on_add_folder(self):
+        """扫描整个文件夹（含子目录）下的栅格文件。"""
+        folder = QFileDialog.getExistingDirectory(self, "选择包含栅格文件的文件夹",
+                                                  self._last_dir())
+        if not folder:
+            return
+        self._remember_dir(folder)
+
+        found = []
+        for root, dirs, files in os.walk(folder):
+            dirs.sort()
+            for name in sorted(files):
+                if os.path.splitext(name)[1].lower() in RASTER_SUFFIXES:
+                    found.append(os.path.join(root, name))
+        if not found:
+            QMessageBox.information(
+                self, "未找到栅格文件",
+                "该文件夹（含子目录）下没有找到 .tif / .tiff 等栅格文件。")
+            return
+
+        # 文件过多时先确认：逐个打开元数据需要时间，让用户知情
+        if len(found) > 100:
+            ret = QMessageBox.question(
+                self, "文件较多",
+                "在该文件夹中发现 {} 个栅格文件，全部读取元数据可能需要一些时间。\n"
+                "是否继续？".format(len(found)),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if ret != QMessageBox.Yes:
+                return
+        self._add_paths(found)
+
+    def _add_paths(self, paths):
+        """把文件路径批量加入待检查列表。"""
+        self._set_busy(True, "正在读取栅格信息…")
+        added = []
+        skipped = 0
+        try:
+            existing = {i.key for i in self.infos}
+            from ..raster_reader import make_key
+            total = len(paths)
+            for idx, path in enumerate(paths):
+                key = make_key(path)
+                if key in existing:
+                    skipped += 1
+                    continue
+                self.progressBar.setMaximum(total)
+                self.progressBar.setValue(idx + 1)
+                info = read_raster(path, origin="file")
+                self.infos.append(info)
+                existing.add(key)
+                added.append(info)
+                QApplication.processEvents()
+        finally:
+            self._set_busy(False)
+
+        self._refresh_layer_table()
+        # 无论是否跳过了重复项，都要用一条"完成"提示覆盖掉
+        # _set_busy 写入的"正在读取…"。否则读取结束后状态栏会一直停在
+        # "正在读取图层信息…"，用户无法判断是否真的读完了。
+        self.set_status(self._add_summary("文件", added, skipped))
+
+    def _add_layers(self, layers):
+        """把工程图层批量加入列表。"""
+        self._set_busy(True, "正在读取图层信息…")
+        added = []
+        skipped = 0
+        try:
+            existing = {i.key for i in self.infos}
+            total = len(layers)
+            for idx, layer in enumerate(layers):
+                self.progressBar.setMaximum(total)
+                self.progressBar.setValue(idx + 1)
+                info = read_from_layer(layer)
+                if info.key in existing:
+                    skipped += 1
+                    QApplication.processEvents()
+                    continue
+                self.infos.append(info)
+                existing.add(info.key)
+                added.append(info)
+                QApplication.processEvents()
+        finally:
+            self._set_busy(False)
+
+        self._refresh_layer_table()
+        # 同上：读取结束后必须覆盖"正在读取…"的提示。
+        self.set_status(self._add_summary("图层", added, skipped))
+
+    @staticmethod
+    def _add_summary(unit, added_infos, skipped):
+        """生成"添加完成"的状态栏文案。
+
+        只说"已添加 N 个"是不够的：新增的图层里可能有一部分读取失败，
+        用户看到列表里出现"读取失败"却没有任何文字说明，会以为是程序出错。
+        因此把"读取成功 / 读取失败"一并报出来，添加操作的结果一眼可见。
+        """
+        total = len(added_infos)
+        ok = sum(1 for i in added_infos if i.ok)
+        failed = total - ok
+        parts = ["已添加 {} 个{}".format(total, unit)]
+        if total:
+            parts.append("读取成功 {} 个".format(ok))
+            if failed:
+                parts.append("读取失败 {} 个".format(failed))
+        if skipped:
+            parts.append("跳过 {} 个重复项".format(skipped))
+        return "，".join(parts) + "。"
+
+    def on_remove_selected(self):
+        """移除列表中选中的行。"""
+        rows = sorted({idx.row() for idx in self.tblLayers.selectedIndexes()},
+                      reverse=True)
+        if not rows:
+            QMessageBox.information(self, "未选择", "请先在列表中选择要移除的图层。")
+            return
+        for r in rows:
+            if 0 <= r < len(self.infos):
+                self.infos.pop(r)
+        self._invalidate_result()
+        self._refresh_layer_table()
+
+    def on_clear(self):
+        """清空列表（含结果），需确认以免误删。"""
+        if not self.infos:
+            return
+        ret = QMessageBox.question(
+            self, "确认清空",
+            "将清空待检查列表和已有检查结果，是否继续？\n"
+            "（不会删除任何磁盘文件）",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if ret != QMessageBox.Yes:
+            return
+        self.infos = []
+        self._invalidate_result()
+        self._refresh_layer_table()
+
+    # ==============================================================
+    # B. 待检查列表
+    # ==============================================================
+    def _refresh_layer_table(self):
+        """按 self.infos 重建列表，并同步基准下拉框。"""
+        table = self.tblLayers
+        table.blockSignals(True)
+        table.setRowCount(len(self.infos))
+        for row, info in enumerate(self.infos):
+            table.setItem(row, 0, self._item(info.name))
+            table.setItem(row, 1, self._item(info.source))
+            state = "读取成功" if info.ok else (info.error or "读取失败")
+            if not info.ok:
+                state = "读取失败：" + state if not state.startswith("读取失败") else state
+            cell = self._item(state)
+            bg, fg = STATUS_STYLE[STATUS_PASS if info.ok else STATUS_FAILED]
+            cell.setBackground(QBrush(bg))
+            cell.setForeground(QBrush(fg))
+            if info.origin == "project":
+                cell.setToolTip("来源：QGIS 工程图层")
+            table.setItem(row, 2, cell)
+            if not info.ok:
+                table.item(row, 0).setToolTip(info.error or "")
+        table.blockSignals(False)
+        self._update_baseline_combo()
+        # 列表变化后总体结论也要跟着刷新，否则列表已经清空、底部还写着
+        # 上一次的"共 11 个图层"，读数直接对不上。
+        self._update_overall_label()
+
+    def _update_baseline_combo(self):
+        """刷新基准图层下拉框，尽量保留用户原来的选择。"""
+        prev = self.cmbBaseline.currentData()
+        ok_infos = [i for i in self.infos if i.ok]
+
+        self.cmbBaseline.blockSignals(True)
+        self.cmbBaseline.clear()
+        for info in ok_infos:
+            self.cmbBaseline.addItem("{}（{})".format(info.name, info.crs_display),
+                                     info.key)
+        if not ok_infos:
+            self.cmbBaseline.addItem("（暂无可读取的图层）", None)
+            self.cmbBaseline.setEnabled(False)
+        else:
+            self.cmbBaseline.setEnabled(True)
+            # 保留原选择；基数变了就回退到第一项
+            idx = self.cmbBaseline.findData(prev) if prev else -1
+            self.cmbBaseline.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmbBaseline.blockSignals(False)
+
+    def _on_baseline_changed(self, _index):
+        """改基准后旧结果失效，提示用户重新检查。"""
+        if self._checked:
+            self.set_status("基准图层已更改，请重新执行检查以刷新结果。")
+            self.btnExport.setEnabled(False)
+
+    def _on_tolerance_changed(self, _value):
+        if self._checked:
+            self.set_status("容差已更改，请重新执行检查以刷新结果。")
+            self.btnExport.setEnabled(False)
+
+    # ==============================================================
+    # C. 检查规则
+    # ==============================================================
+    def _item_checkboxes(self):
+        """返回 [(检查项 id, 复选框), ...]。"""
+        return [
+            ("crs", self.chkCrs),
+            ("resolution", self.chkResolution),
+            ("band_count", self.chkBandCount),
+            ("dtype", self.chkDtype),
+            ("nodata", self.chkNodata),
+            ("extent", self.chkExtent),
+            ("grid", self.chkGrid),
+        ]
+
+    def _enabled_items(self):
+        return {key for key, box in self._item_checkboxes() if box.isChecked()}
+
+    def on_toggle_all_items(self):
+        """全选/全不选：以"是否有任意一项勾选"决定方向。"""
+        boxes = [box for _, box in self._item_checkboxes()]
+        target = not any(box.isChecked() for box in boxes)
+        for box in boxes:
+            box.setChecked(target)
+        if self._checked:
+            self.set_status("检查项已更改，请重新执行检查以刷新结果。")
+            self.btnExport.setEnabled(False)
+
+    def _build_config(self):
+        """从界面控件构造 CheckConfig。
+
+        只覆盖界面暴露的两个容差；其余用 CheckConfig 的默认值，
+        保证"界面上没暴露的参数"也有明确、可公开的取值（需求 3.2）。
+        """
+        return CheckConfig(res_rel_tol=float(self.spnResRelTol.value()),
+                           grid_abs_tol=float(self.spnGridTol.value()))
+
+    # ==============================================================
+    # 执行检查
+    # ==============================================================
+    def on_run_check(self):
+        """执行检查。界面做全部前置校验，失败时不进入计算。"""
+        if self._busy:
+            return
+
+        if not self.infos:
+            QMessageBox.information(self, "没有数据",
+                                    "请先添加要检查的栅格图层或文件。")
+            return
+
+        enabled = self._enabled_items()
+        if not enabled:
+            QMessageBox.information(self, "未选择检查项",
+                                    "请至少勾选一项检查内容。")
+            return
+
+        if not any(i.ok for i in self.infos):
+            QMessageBox.warning(
+                self, "没有可用的基准图层",
+                "列表中所有数据都读取失败，无法进行比较。\n"
+                "请检查文件是否损坏、路径是否有效。")
+            return
+
+        try:
+            config = self._build_config()
+        except (TypeError, ValueError) as exc:
+            QMessageBox.warning(self, "参数无效", "检查参数无效：{}".format(exc))
+            return
+
+        baseline_key = self.cmbBaseline.currentData()
+        self._set_busy(True, "正在检查…")
+        try:
+            checker = RasterChecker(self.infos, config=config,
+                                    enabled_items=enabled,
+                                    baseline_key=baseline_key)
+            rows, verdicts = checker.run()
+            self._rows = rows
+            self._verdicts = verdicts
+            self._context = report_exporter.build_report_context(
+                self.infos, rows, verdicts, checker.baseline, config,
+                enabled, baseline_key=baseline_key)
+            self._checked = True
+        except Exception as exc:  # noqa: BLE001
+            # 算法层声明永不抛异常；真抛了说明是插件缺陷，
+            # 这里兜底给用户一个可读提示，而不是让 QGIS 崩掉。
+            self._rows, self._verdicts, self._context = [], [], None
+            self._checked = False
+            QMessageBox.critical(self, "检查失败",
+                                 "执行检查时发生内部错误：\n{}".format(exc))
+            return
+        finally:
+            self._set_busy(False)
+
+        self._refresh_result_table()
+        self._refresh_info_table()
+        self._update_overall_label()
+        self.btnExport.setEnabled(True)
+        if self._context:
+            self.set_status("检查完成：{} 条结果，时间 {}".format(
+                len(self._rows), self._context.get("checked_at_str", "")))
+
+    def _refresh_result_table(self):
+        """按当前过滤条件填充结果表。"""
+        table = self.tblResults
+        mode = self.cmbFilter.currentData()
+        rows = self._filtered_rows(mode)
+
+        table.blockSignals(True)
+        table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            table.setItem(r, 0, self._item(row.layer_name))
+            table.setItem(r, 1, self._item(row.item_label))
+            status_item = self._item(row.status)
+            bg, fg = STATUS_STYLE.get(row.status, STATUS_STYLE[STATUS_SKIPPED])
+            status_item.setBackground(QBrush(bg))
+            status_item.setForeground(QBrush(fg))
+            table.setItem(r, 2, status_item)
+            table.setItem(r, 3, self._item(row.value))
+            table.setItem(r, 4, self._item(row.baseline_value))
+            table.setItem(r, 5, self._item(row.reason))
+            # 把完整对象挂到第一列，供"查看详情"取用；比反查下标更稳
+            table.item(r, 0).setData(Qt.UserRole, row)
+            table.item(r, 0).setToolTip("数据源：{}\n判定规则：{}\n所用容差：{}"
+                                        .format(row.source, row.rule,
+                                                row.tolerance))
+        table.blockSignals(False)
+        table.resizeRowsToContents()
+
+    def _filtered_rows(self, mode):
+        if mode == "all" or not mode:
+            return self._rows
+        if mode == "bad":
+            return [r for r in self._rows
+                    if r.status in (STATUS_WARNING, STATUS_INCOMPAT,
+                                    STATUS_FAILED)]
+        return [r for r in self._rows if r.status == mode]
+
+    def _refresh_info_table(self):
+        """填充"图层基础信息"页（需求 F02 的完整属性展示）。"""
+        table = self.tblInfo
+        table.blockSignals(True)
+        table.setRowCount(len(self.infos))
+        for row, info in enumerate(self.infos):
+            if not info.ok:
+                values = [info.name, "", "", "", "", "", "", "", "", "", "", "",
+                          "", "读取失败：" + (info.error or "")]
+            else:
+                size = ""
+                if info.file_size is not None:
+                    size = "{:.1f} KB".format(info.file_size / 1024.0)
+                extent = ""
+                if info.extent:
+                    extent = "({:.6g}, {:.6g}) - ({:.6g}, {:.6g})".format(*info.extent)
+                values = [
+                    info.name,
+                    info.crs_display,
+                    info.crs_name or "",
+                    _num(info.px), _num(info.py),
+                    _num(info.width), _num(info.height),
+                    _num(info.band_count),
+                    info.band_summary,
+                    info.nodata_summary,
+                    extent,
+                    info.file_format or "",
+                    size,
+                    "读取成功（{}）".format(info.reader or "-"),
+                ]
+            for col, text in enumerate(values):
+                table.setItem(row, col, self._item(text))
+        table.blockSignals(False)
+
+    def _update_overall_label(self):
+        """底部总体结论（需求 F04：总体结论 + 逐项结果 + 原因）。"""
+        if not self.infos:
+            self.lblOverall.setText("尚未添加数据。")
+            return
+        total = len(self.infos)
+        ok_n = len([i for i in self.infos if i.ok])
+        bad_n = total - ok_n
+
+        if not self._checked or not self._context:
+            self.lblOverall.setText(
+                "共 {} 个图层，读取成功 {} 个，读取失败 {} 个；尚未执行检查。"
+                .format(total, ok_n, bad_n))
+            return
+
+        cnt = {}
+        for row in self._rows:
+            cnt[row.status] = cnt.get(row.status, 0) + 1
+        parts = ["共 {} 个图层（读取成功 {}，失败 {}）".format(total, ok_n, bad_n)]
+        parts.append("通过 {} 项、警告 {} 项、不兼容 {} 项、检查失败 {} 项".format(
+            cnt.get(STATUS_PASS, 0), cnt.get(STATUS_WARNING, 0),
+            cnt.get(STATUS_INCOMPAT, 0), cnt.get(STATUS_FAILED, 0)))
+        incompat_layers = [v.layer_name for v in self._verdicts
+                           if v.status == STATUS_INCOMPAT]
+        if incompat_layers:
+            shown = "、".join(incompat_layers[:5])
+            more = "" if len(incompat_layers) <= 5 else " 等 {} 个".format(
+                len(incompat_layers))
+            parts.append("存在不兼容项的图层：{}{}，需处理后再拼接".format(shown, more))
+        self.lblOverall.setText("；".join(parts) + "。")
+
+    # ==============================================================
+    # D. 详情
+    # ==============================================================
+    def _on_result_selected(self):
+        has = bool(self.tblResults.selectedItems())
+        self.btnDetail.setEnabled(has)
+
+    def on_show_detail(self):
+        """显示所选结果行的完整说明，并可定位到对应图层。"""
+        items = self.tblResults.selectedItems()
+        if not items:
+            QMessageBox.information(self, "未选择", "请先选择一行结果。")
+            return
+        row = items[0].data(Qt.UserRole)
+        if row is None:
+            return
+
+        info = next((i for i in self.infos if i.key == row.layer_key), None)
+        lines = [
+            "图层：{}".format(row.layer_name),
+            "数据源：{}".format(row.source),
+            "",
+            "检查项：{}".format(row.item_label),
+            "检查状态：{}".format(row.status),
+            "",
+            "本图层取值：{}".format(row.value or "（无）"),
+        ]
+        if row.baseline_name:
+            lines.append("基准图层：{}".format(row.baseline_name))
+            lines.append("基准取值：{}".format(row.baseline_value or "（无）"))
+        lines += [
+            "",
+            "异常原因 / 说明：",
+            "  {}".format(row.reason or "（无）"),
+            "",
+            "判定规则：{}".format(row.rule or "（无）"),
+            "所用容差：{}".format(row.tolerance or "（无）"),
+        ]
+        if row.detail:
+            lines += ["", "补充信息：", row.detail]
+        if info is not None and info.notes:
+            lines += ["", "读取提示："] + ["  - {}".format(n) for n in info.notes]
+
+        dlg = QMessageBox(self)
+        dlg.setWindowTitle("检查详情")
+        dlg.setIcon(QMessageBox.Warning if row.status in (
+            STATUS_WARNING, STATUS_INCOMPAT, STATUS_FAILED) else QMessageBox.Information)
+        dlg.setText("\n".join(lines))
+        dlg.setStandardButtons(QMessageBox.Ok)
+
+        # 只有来自工程的图层才能定位（文件导入的图层没在工程里）
+        can_locate = (info is not None and info.layer_id
+                      and self.project.mapLayer(info.layer_id) is not None)
+        locate_btn = None
+        if can_locate:
+            locate_btn = dlg.addButton("定位到该图层", QMessageBox.ActionRole)
+        dlg.exec_()
+        if locate_btn is not None and dlg.clickedButton() is locate_btn:
+            self._locate_layer(info.layer_id)
+
+    def _locate_layer(self, layer_id):
+        """在 QGIS 画布里缩放到指定图层（只改显示，不动数据）。"""
+        layer = self.project.mapLayer(layer_id)
+        if layer is None:
+            return
+        try:
+            canvas = self.iface.mapCanvas()
+            canvas.setExtent(layer.extent())
+            canvas.refresh()
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ==============================================================
+    # E. 导出
+    # ==============================================================
+    def on_export_csv(self):
+        """导出 CSV。导出前必须已执行检查。"""
+        if not self._checked or self._context is None:
+            QMessageBox.information(self, "尚未检查",
+                                    "请先执行检查，再导出结果。")
+            return
+
+        default_name = report_exporter.default_filename()
+        start_dir = os.path.join(self._last_dir() or os.path.expanduser("~"),
+                                 default_name)
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出检查报告", start_dir,
+            "CSV 文件 (*.csv);;所有文件 (*)")
+        if not path:
+            return
+        if not path.lower().endswith(".csv"):
+            path += ".csv"
+        self._remember_dir(path)
+
+        # 覆盖确认：交给用户决定，不做隐式覆盖（需求 E：导出前提示保存位置）
+        overwrite = False
+        if os.path.exists(path):
+            ret = QMessageBox.question(
+                self, "文件已存在",
+                "目标文件已存在：\n{}\n\n是否覆盖？".format(path),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ret != QMessageBox.Yes:
+                return
+            overwrite = True
+
+        ok, message = report_exporter.write_csv(
+            path, self.infos, self._rows, self._verdicts, self._context,
+            encoding="utf-8-sig", overwrite=overwrite)
+        if ok:
+            QMessageBox.information(
+                self, "导出成功",
+                "{}\n\n编码：UTF-8（带 BOM），可直接用 Excel 打开，中文不会乱码。"
+                .format(message))
+            self.set_status("已导出报告：{}".format(path))
+        else:
+            QMessageBox.warning(self, "导出失败", message)
+
+    # ==============================================================
+    # 辅助
+    # ==============================================================
+    def _item(self, text):
+        """构造一个不可编辑的表格单元。"""
+        item = QTableWidgetItem("" if text is None else str(text))
+        item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+        return item
+
+    def _set_busy(self, busy, message=""):
+        """进入/退出"忙碌"状态：禁用会改数据的按钮，显示进度条。"""
+        self._busy = busy
+        for widget in (self.btnAddProjectLayers, self.btnAddFiles,
+                       self.btnAddFolder, self.btnRemove, self.btnClear,
+                       self.btnRun, self.btnExport, self.btnSelectAllItems):
+            widget.setEnabled(not busy)
+        if busy:
+            self.progressBar.setVisible(True)
+            self.progressBar.setMaximum(0)   # 0/0 = 忙碌指示
+        else:
+            self.progressBar.setVisible(False)
+            self.progressBar.setMaximum(100)
+            self.progressBar.setValue(0)
+            # 恢复按钮可用性：导出按钮还取决于是否已有结果
+            self.btnExport.setEnabled(bool(self._checked))
+        if message:
+            self.set_status(message)
+        QApplication.processEvents()
+
+    def set_status(self, text):
+        """在底部状态行显示一条运行提示。
+
+        为什么不复用 lblOverall：总体结论（多少图层、多少不兼容）是用户
+        需要持续看到的结论，而"正在读取…""已导出…"这类是一次性过程提示。
+        两者挤在同一个 QLabel 里，过程提示会覆盖掉结论，用户就再也看不到
+        总体判断了（这是界面上真实踩到的问题）。
+        """
+        self.lblStatus.setText(text)
+
+    def _invalidate_result(self):
+        """列表变化后旧结果作废，避免"结果与列表不一致"的错觉。"""
+        if self._checked:
+            self._checked = False
+            self._rows = []
+            self._verdicts = []
+            self._context = None
+            self.tblResults.setRowCount(0)
+            self.btnExport.setEnabled(False)
+
+    def _last_dir(self):
+        """记住上次使用的目录，避免每次都从根目录翻。"""
+        try:
+            from qgis.core import QgsSettings
+            return QgsSettings().value("RasterMosaicPreflight/last_dir", "",
+                                       type=str)
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _remember_dir(self, path):
+        """保存最近目录（文件取所在目录）。"""
+        try:
+            from qgis.core import QgsSettings
+            folder = path if os.path.isdir(path) else os.path.dirname(path)
+            if folder:
+                QgsSettings().setValue("RasterMosaicPreflight/last_dir", folder)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _num(value):
+    """数值转简洁字符串（空白表示无值）。"""
+    if value is None:
+        return ""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if f == int(f) and abs(f) < 1e15:
+        return str(int(f))
+    return "{:.10g}".format(f)
