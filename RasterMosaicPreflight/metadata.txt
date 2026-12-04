@@ -21,8 +21,9 @@ about=在多幅栅格执行拼接之前，批量检查数据兼容性并生成�
     插件只读取信息并给出判断，<b>绝不修改原始栅格文件</b>。</p>
     <p><b>判定原则：</b>参数差异不等于拼接失败。插件区分"警告"（需人工确认）与"不兼容"（通常需先处理），
     所有阈值与容差集中在 raster_checker.py 的 CheckConfig 类中，并在使用说明中公开。</p>
-tracker=
-repository=
+homepage=https://github.com/Gauss175/RasterMosaicPreflight#readme
+tracker=https://github.com/Gauss175/RasterMosaicPreflight/issues
+repository=https://github.com/Gauss175/RasterMosaicPreflight
 hasProcessingProvider=no
 experimental=False
 deprecated=False
