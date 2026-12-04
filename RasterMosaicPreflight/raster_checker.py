@@ -80,12 +80,11 @@ raster_checker.py
     QgsRectangle.intersect()（交集）
 """
 
-import math
 
 # ---------------------------------------------------------------------------
 # 状态常量（与界面颜色一一对应，见 ui/main_dialog.py）
 # ---------------------------------------------------------------------------
-STATUS_PASS = "通过"
+STATUS_PASS = "通过"  # nosec B105 - 中文状态标签，并非密码
 STATUS_WARNING = "警告"
 STATUS_INCOMPAT = "不兼容"
 STATUS_FAILED = "检查失败"
