@@ -1,0 +1,32 @@
+[general]
+name=RasterMosaicPreflight
+qgisMinimumVersion=3.28
+qgisMaximumVersion=3.99
+description=栅格拼接前置检查工具：批量读取多幅栅格的 CRS、分辨率、波段数量、数据类型、NoData、空间范围与像元网格对齐情况，按规则判定通过/警告/不兼容/检查失败，并可导出 CSV 检查报告。只读检查，不修改任何原始栅格。
+version=1.0.0
+author=BinBin
+email=216529892+Gauss175@users.noreply.github.com
+about=在多幅栅格执行拼接之前，批量检查数据兼容性并生成检查报告。
+    <p>本插件是"拼接前置检查工具"，不是栅格拼接器，也不是通用的数据健康检查平台。
+    它的价值在于把拼接前的人工核对流程整合为可重复执行的批量检查工作流。</p>
+    <p><b>第一版功能范围（F01—F05）：</b></p>
+    <ul>
+      <li>F01 栅格数据选择：从当前工程选取多个栅格图层，或从本地文件夹导入 GeoTIFF</li>
+      <li>F02 栅格基础信息读取：CRS、X/Y 分辨率、波段数、各波段数据类型、行列数、空间范围、NoData、文件格式与大小</li>
+      <li>F03 兼容性检查：CRS、分辨率、波段数量、数据类型、NoData、空间范围、像元网格对齐（共 7 项）</li>
+      <li>F04 检查结果展示：按通过 / 警告 / 不兼容 / 检查失败四类状态着色显示，可查看逐项异常原因</li>
+      <li>F05 检查报告导出：CSV（UTF-8-SIG 编码，兼容中文与含空格路径）</li>
+    </ul>
+    <p><b>明确不做：</b>自动重投影、自动重采样、自动修改 NoData、自动拼接、影像配准与辐射校正。
+    插件只读取信息并给出判断，<b>绝不修改原始栅格文件</b>。</p>
+    <p><b>判定原则：</b>参数差异不等于拼接失败。插件区分"警告"（需人工确认）与"不兼容"（通常需先处理），
+    所有阈值与容差集中在 raster_checker.py 的 CheckConfig 类中，并在使用说明中公开。</p>
+tracker=
+repository=
+hasProcessingProvider=no
+experimental=False
+deprecated=False
+tags=raster,mosaic,preflight,check,gdal,compatibility
+category=Plugins
+icon=icon.png
+changelog=1.0.0 首版：完成 F01—F05 核心功能。
