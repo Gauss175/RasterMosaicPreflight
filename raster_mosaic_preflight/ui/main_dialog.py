@@ -813,7 +813,7 @@ class MainDialog(QDialog):
         """记住上次使用的目录，避免每次都从根目录翻。"""
         try:
             from qgis.core import QgsSettings
-            return QgsSettings().value("RasterMosaicPreflight/last_dir", "",
+            return QgsSettings().value("raster_mosaic_preflight/last_dir", "",
                                        type=str)
         except Exception:  # noqa: BLE001
             return ""
@@ -824,7 +824,7 @@ class MainDialog(QDialog):
             from qgis.core import QgsSettings
             folder = path if os.path.isdir(path) else os.path.dirname(path)
             if folder:
-                QgsSettings().setValue("RasterMosaicPreflight/last_dir", folder)
+                QgsSettings().setValue("raster_mosaic_preflight/last_dir", folder)
         except Exception:  # noqa: BLE001 # nosec B110 - 设置写入失败不影响主流程
             pass
 

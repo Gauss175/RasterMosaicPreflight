@@ -20,7 +20,7 @@ import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_PLUGIN_DIR = os.path.join(HERE, "RasterMosaicPreflight")
+DEFAULT_PLUGIN_DIR = os.path.join(HERE, "raster_mosaic_preflight")
 
 # 这些目录/后缀一律不进包
 EXCLUDE_DIRS = {"__pycache__", ".git", ".idea", ".vscode", "dist", "build"}

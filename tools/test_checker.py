@@ -26,12 +26,12 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PLUGIN_DIR = os.path.join(os.path.dirname(HERE), "RasterMosaicPreflight")
+PLUGIN_DIR = os.path.join(os.path.dirname(HERE), "raster_mosaic_preflight")
 DEFAULT_DATA = os.path.join(os.path.dirname(HERE), "sample_data")
 
 # 让本脚本能 import 插件模块。
 # 注意：这里把**插件目录本身**加入 sys.path，然后 `import raster_reader`，
-# 而不是 `from RasterMosaicPreflight import raster_reader`。
+# 而不是 `from raster_mosaic_preflight import raster_reader`。
 # 原因：包的 __init__.py 里会导入主类，主类在构造时才注册界面与动作；
 # 走包导入会把整个 UI 依赖链拉进来，和"只用算法层"的验证目的不符。
 sys.path.insert(0, PLUGIN_DIR)

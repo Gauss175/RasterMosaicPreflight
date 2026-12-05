@@ -41,7 +41,7 @@ def main():
         QgsApplication.setPrefixPath(prefix, True)
     app.initQgis()
 
-    import RasterMosaicPreflight.ui.main_dialog as MD
+    import raster_mosaic_preflight.ui.main_dialog as MD
 
     # ---------- 缺陷 1：iface 判空 ---------------------------------
     print("=" * 70)

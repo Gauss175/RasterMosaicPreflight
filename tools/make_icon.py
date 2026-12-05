@@ -56,7 +56,7 @@ def main():
 
     qrc = """<!DOCTYPE RCC>
 <RCC version="1.0">
-    <qresource prefix="/plugins/RasterMosaicPreflight">
+    <qresource prefix="/plugins/raster_mosaic_preflight">
         <file>icon.png</file>
     </qresource>
 </RCC>

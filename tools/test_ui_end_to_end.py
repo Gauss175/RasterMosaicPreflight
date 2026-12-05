@@ -34,7 +34,7 @@ from qgis.core import QgsApplication  # noqa: E402
 # 待用户点击）。这里整体替换成记录器，既能让流程继续，又能校验
 # "是否按预期弹出了提示"，比真实点击更可控。
 # ---------------------------------------------------------------------
-import RasterMosaicPreflight.ui.main_dialog as MD  # noqa: E402
+import raster_mosaic_preflight.ui.main_dialog as MD  # noqa: E402
 
 
 def _fallback_attr(name):
@@ -165,8 +165,8 @@ def main():
     qgs.initQgis()
     app = QApplication.instance() or QApplication([])
 
-    from RasterMosaicPreflight.ui.main_dialog import MainDialog
-    from RasterMosaicPreflight.raster_checker import (
+    from raster_mosaic_preflight.ui.main_dialog import MainDialog
+    from raster_mosaic_preflight.raster_checker import (
         STATUS_INCOMPAT, STATUS_FAILED, STATUS_PASS, STATUS_WARNING)
 
     print("\n[1] 构造对话框")
@@ -249,7 +249,7 @@ def main():
     if os.path.exists(out):
         os.remove(out)
     # 直接走界面自己的导出逻辑（与点按钮同一条路径），只是跳过文件对话框
-    from RasterMosaicPreflight import report_exporter
+    from raster_mosaic_preflight import report_exporter
     check(dlg._context is not None, "检查后已生成报告上下文")
     ok, msg = report_exporter.write_csv(out, dlg.infos, dlg._rows,
                                         dlg._verdicts, dlg._context,
@@ -291,7 +291,7 @@ def main():
         check(False, "空列表执行检查抛异常: {}".format(exc))
 
     print("\n[13] 全部读取失败时的处理")
-    from RasterMosaicPreflight.raster_reader import read_raster
+    from raster_mosaic_preflight.raster_reader import read_raster
     bad = read_raster(os.path.join(SAMPLE_DIR, "09_corrupt.tif"))
     dlg.infos = [bad]
     dlg._refresh_layer_table()
