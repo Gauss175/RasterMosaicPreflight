@@ -168,15 +168,15 @@ def main():
     print("=" * 70)
     print("阶段 B：走真实插件入口 classFactory 加载")
     print("=" * 70)
-    import RasterMosaicPreflight
-    plugin = RasterMosaicPreflight.classFactory(None)
+    import raster_mosaic_preflight
+    plugin = raster_mosaic_preflight.classFactory(None)
     check("classFactory 返回插件实例", plugin is not None, type(plugin).__name__)
 
     print()
     print("=" * 70)
     print("阶段 C：打开真实对话框，模拟点「从工程图层添加」")
     print("=" * 70)
-    from RasterMosaicPreflight.ui import main_dialog as md
+    from raster_mosaic_preflight.ui import main_dialog as md
 
     md.QMessageBox = CaptureBox  # 静默模态框，防挂死
 

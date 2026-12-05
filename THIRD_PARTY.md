@@ -80,16 +80,16 @@ qgis.PyQt.QtCore / QtGui / QtWidgets / uic
 
 ```bash
 # 1. 扫描所有版权/来源声明
-grep -rniE "copyright|license|author|based on|adapted|copied|credit" --include=*.py RasterMosaicPreflight/
+grep -rniE "copyright|license|author|based on|adapted|copied|credit" --include=*.py raster_mosaic_preflight/
 
 # 2. 列出全部 import，确认无未知第三方包
-grep -rhE "^\s*(import|from)\s+" --include=*.py RasterMosaicPreflight/ | sort -u
+grep -rhE "^\s*(import|from)\s+" --include=*.py raster_mosaic_preflight/ | sort -u
 
 # 3. 确认无 Plugin Builder 等模板特征
-grep -rniE "doAlgorithm|processAlgorithm|QgsProcessing|resources_rc" --include=*.py RasterMosaicPreflight/
+grep -rniE "doAlgorithm|processAlgorithm|QgsProcessing|resources_rc" --include=*.py raster_mosaic_preflight/
 
 # 4. 确认无网络请求与危险调用
-grep -rniE "requests\.|urllib|socket|os\.system|subprocess|eval\(|exec\(" --include=*.py RasterMosaicPreflight/
+grep -rniE "requests\.|urllib|socket|os\.system|subprocess|eval\(|exec\(" --include=*.py raster_mosaic_preflight/
 ```
 
 当前仓库状态下的预期输出：

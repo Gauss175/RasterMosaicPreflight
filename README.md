@@ -26,18 +26,18 @@
 
 ### 从 ZIP 安装（推荐）
 
-1. 下载本仓库 Releases 中的 `RasterMosaicPreflight-x.y.z.zip`
+1. 下载本仓库 Releases 中的 `raster_mosaic_preflight-x.y.z.zip`
 2. QGIS 菜单「插件」→「管理并安装插件…」→ 左侧「从 ZIP 安装」
 3. 选择该 ZIP → 点「安装插件」
 4. 在「已安装」页确认 **RasterMosaicPreflight** 已勾选
 
 安装后，「插件」菜单下出现「栅格拼接前检查」子菜单，工具栏出现放大镜图标。
 
-> **注意**：请勿用 GitHub 的 "Download ZIP" 按钮下载源码后再安装。那个 ZIP 外层多套一层 `RasterMosaicPreflight-1.0.0/` 目录，QGIS 会提示"压缩包内找不到插件"。请用 Releases 里打好的包。
+> **注意**：请勿用 GitHub 的 "Download ZIP" 按钮下载源码后再安装。那个 ZIP 外层多套一层 `RasterMosaicPreflight-1.0.0/` 目录（且不含 `raster_mosaic_preflight/` 这一层），QGIS 会提示"压缩包内找不到插件"。请用 Releases 里打好的包。
 
 ### 手动安装（开发调试用）
 
-把 `RasterMosaicPreflight/` 整个文件夹复制到 QGIS 插件目录：
+把 `raster_mosaic_preflight/` 整个文件夹复制到 QGIS 插件目录：
 
 - Windows：`%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\`
 - Linux：`~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/`
@@ -97,7 +97,8 @@
 ## 目录结构
 
 ```
-RasterMosaicPreflight/
+raster_mosaic_preflight/
+├── LICENSE                     GPL-2.0 全文（plugins.qgis.org 强制要求）
 ├── __init__.py                 插件入口，classFactory(iface)
 ├── metadata.txt                插件元数据
 ├── raster_mosaic_preflight.py  外壳层：菜单、工具栏、帮助

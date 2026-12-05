@@ -53,7 +53,7 @@ ICON_PNG = (
 
 #: 图标在 Qt 资源命名空间下的预期路径（若将来改用 pyrcc5，
 #: 生成的资源会使用该路径；当前实现直接读磁盘文件）
-ICON_RESOURCE_PATH = ":/plugins/RasterMosaicPreflight/icon.png"
+ICON_RESOURCE_PATH = ":/plugins/raster_mosaic_preflight/icon.png"
 
 
 def icon_bytes():

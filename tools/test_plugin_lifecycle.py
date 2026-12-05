@@ -73,7 +73,7 @@ def main():
     app = QApplication.instance() or QApplication([])
 
     print("\n[1] classFactory 返回值")
-    import RasterMosaicPreflight as pkg
+    import raster_mosaic_preflight as pkg
     iface = FakeIface()
     plugin = pkg.classFactory(iface)
     check(plugin is not None, "classFactory 返回非 None")
@@ -132,7 +132,7 @@ def main():
               len(iface.removed_toolbar), len(iface.toolbar_actions)))
 
     print("\n[6] run() 在界面初始化异常时不崩溃")
-    import RasterMosaicPreflight.raster_mosaic_preflight as PM
+    import raster_mosaic_preflight.raster_mosaic_preflight as PM
 
     class _BrokenDialog(object):
         def __init__(self, *a, **kw):
@@ -161,7 +161,7 @@ def main():
         PM.QMessageBox = original_mb
 
     print("\n[7] metadata.txt 必填字段")
-    meta_path = os.path.join(PLUGIN_PARENT, "RasterMosaicPreflight",
+    meta_path = os.path.join(PLUGIN_PARENT, "raster_mosaic_preflight",
                              "metadata.txt")
     fields = {}
     with open(meta_path, "r", encoding="utf-8") as fh:
@@ -178,21 +178,21 @@ def main():
           "hasProcessingProvider=no（本插件不注册 Processing provider）")
 
     print("\n[8] 图标文件与资源")
-    icon = os.path.join(PLUGIN_PARENT, "RasterMosaicPreflight", "icon.png")
+    icon = os.path.join(PLUGIN_PARENT, "raster_mosaic_preflight", "icon.png")
     check(os.path.exists(icon) and os.path.getsize(icon) > 100,
           "icon.png 存在且非空 ({} 字节)".format(
               os.path.getsize(icon) if os.path.exists(icon) else 0))
-    from RasterMosaicPreflight import resources
+    from raster_mosaic_preflight import resources
     check(resources.icon_size() > 100,
           "resources.icon_size()={} 与文件一致".format(resources.icon_size()))
     check(resources.icon_bytes()[:8] == b"\x89PNG\r\n\x1a\n",
           "内嵌字节是合法 PNG 头（未注册 Qt 资源，避免结构不符崩溃）")
 
     print("\n[9] 界面文件存在")
-    ui = os.path.join(PLUGIN_PARENT, "RasterMosaicPreflight", "ui",
+    ui = os.path.join(PLUGIN_PARENT, "raster_mosaic_preflight", "ui",
                       "main_dialog.ui")
     check(os.path.exists(ui), "ui/main_dialog.ui 存在（需求 5.2 目录结构）")
-    qrc = os.path.join(PLUGIN_PARENT, "RasterMosaicPreflight", "resources.qrc")
+    qrc = os.path.join(PLUGIN_PARENT, "raster_mosaic_preflight", "resources.qrc")
     check(os.path.exists(qrc), "resources.qrc 存在（需求 5.2 目录结构）")
 
     qgs.exitQgis()
