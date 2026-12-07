@@ -465,20 +465,20 @@ def _read_via_provider(info, layer):
 def _qgis_dtype_name(dtype, Qgis):
     """Qgis.DataType 枚举 → 与 GDAL 同名的字符串，便于统一比较与展示。"""
     mapping = {
-        int(Qgis.UnknownDataType): "Unknown",
-        int(Qgis.Byte): "Byte",
-        int(Qgis.Int8): "Int8",
-        int(Qgis.UInt16): "UInt16",
-        int(Qgis.Int16): "Int16",
-        int(Qgis.UInt32): "UInt32",
-        int(Qgis.Int32): "Int32",
-        int(Qgis.Float32): "Float32",
-        int(Qgis.Float64): "Float64",
-        int(Qgis.CInt16): "CInt16",
-        int(Qgis.CInt32): "CInt32",
-        int(Qgis.CFloat32): "CFloat32",
-        int(Qgis.CFloat64): "CFloat64",
-        int(Qgis.ARGB32): "ARGB32",
+        int(Qgis.DataType.UnknownDataType): "Unknown",
+        int(Qgis.DataType.Byte): "Byte",
+        int(Qgis.DataType.Int8): "Int8",
+        int(Qgis.DataType.UInt16): "UInt16",
+        int(Qgis.DataType.Int16): "Int16",
+        int(Qgis.DataType.UInt32): "UInt32",
+        int(Qgis.DataType.Int32): "Int32",
+        int(Qgis.DataType.Float32): "Float32",
+        int(Qgis.DataType.Float64): "Float64",
+        int(Qgis.DataType.CInt16): "CInt16",
+        int(Qgis.DataType.CInt32): "CInt32",
+        int(Qgis.DataType.CFloat32): "CFloat32",
+        int(Qgis.DataType.CFloat64): "CFloat64",
+        int(Qgis.DataType.ARGB32): "ARGB32",
     }
     return mapping.get(int(dtype), "Type({})".format(int(dtype)))
 
@@ -591,7 +591,7 @@ def iter_project_rasters(project):
     for layer in layers:
         try:
             from qgis.core import QgsMapLayer
-            if layer.type() != QgsMapLayer.RasterLayer:
+            if layer.type() != QgsMapLayer.LayerType.RasterLayer:
                 continue
         except Exception:  # noqa: BLE001
             # 判断失败时用鸭子类型兜底：有 width()/bandCount 就当作栅格

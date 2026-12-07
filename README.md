@@ -8,7 +8,7 @@
 
 ---
 
-## 功能范围（v1.0.0，对应 F01—F05）
+## 功能范围（v1.1.0，对应 F01—F10）
 
 | 编号 | 功能 | 说明 |
 | --- | --- | --- |
@@ -16,9 +16,14 @@
 | F02 | 基础信息读取 | CRS、X/Y 像元分辨率、波段数、各波段数据类型、行列数、空间范围、NoData、文件格式、文件大小 |
 | F03 | 兼容性检查 | 7 项：CRS、分辨率、波段数量、数据类型、NoData、空间范围交集、像元网格对齐 |
 | F04 | 结果展示 | 四类状态着色（通过 / 警告 / 不兼容 / 检查失败），逐项可查看原因、判定规则与所用容差 |
-| F05 | 报告导出 | CSV，UTF-8 BOM，中文与含空格路径正常 |
+| F05 | 报告导出 | CSV，UTF-8 BOM，五节结构（含处理建议汇总），中文与含空格路径正常 |
+| F06 | 范围可视化 | 把各栅格的四至画成临时内存图层，放进「栅格范围（插件辅助显示，非数据成果）」图层组，辅助判断覆盖关系 |
+| F07 | 处理建议 | 按检查项与异常原因给出处置方向，并写明对应的 QGIS 菜单路径；**只给建议，不动数据** |
+| F08 | 结果筛选 | 全部 / 仅异常 / 仅不兼容 / 仅警告 / 仅检查失败 / 仅通过 / 仅未检查，选项上带条数 |
+| F09 | 重新检查 | 改过规则或容差后旧结果标记为"已过期"但保留供对照，导出禁用，一键重算 |
+| F10 | 配置保存 | 7 个检查项与两个容差存进 QGIS 用户配置，下次打开自动载入 |
 
-**明确不做**：自动重投影、自动重采样、自动修改 NoData、自动拼接、影像配准、辐射校正、大规模影像统计、云端数据管理。
+**明确不做**：自动重投影、自动重采样、自动修改 NoData、自动拼接、影像配准、辐射校正、大规模影像统计、云端数据管理。F06 只往工程里加内存图层（不落盘、不写原始栅格），F07 只输出文字。
 
 ---
 
@@ -33,7 +38,7 @@
 
 安装后，「插件」菜单下出现「栅格拼接前检查」子菜单，工具栏出现放大镜图标。
 
-> **注意**：请勿用 GitHub 的 "Download ZIP" 按钮下载源码后再安装。那个 ZIP 外层多套一层 `RasterMosaicPreflight-1.0.0/` 目录（且不含 `raster_mosaic_preflight/` 这一层），QGIS 会提示"压缩包内找不到插件"。请用 Releases 里打好的包。
+> **注意**：请勿用 GitHub 的 "Download ZIP" 按钮下载源码后再安装。那个 ZIP 外层还会多套一层版本目录（且不含 `raster_mosaic_preflight/` 这一层），QGIS 会提示"压缩包内找不到插件"。请用 Releases 里打好的包。
 
 ### 手动安装（开发调试用）
 
@@ -65,9 +70,10 @@
 2. 观察「读取状态」列，确认每个文件都读取成功
 3. 在「基准图层」下拉框中选择作为参照的那一幅（默认取第一个读取成功的图层）
 4. 勾选要执行的检查项（默认全开）
-5. 点「开始检查」，查看结果表格
-6. 双击任意一行查看详情（判定规则、所用容差、两边的具体取值）
-7. 点「导出 CSV」，保存检查报告
+5. 点「执行检查」，查看结果表格
+6. 双击任意一行查看详情（判定规则、所用容差、两边的具体取值、处理建议）
+7. 结果里异常项多时，点「显示范围」把各栅格四至画到地图上，确认谁和谁挨着
+8. 点「导出 CSV」，保存检查报告
 
 详细操作、状态含义与常见问题见 [docs/03_使用说明.md](docs/03_使用说明.md)。
 
@@ -104,7 +110,10 @@ raster_mosaic_preflight/
 ├── raster_mosaic_preflight.py  外壳层：菜单、工具栏、帮助
 ├── raster_reader.py            数据读取层：GDAL + PyQGIS 双通道交叉校验
 ├── raster_checker.py           检查算法层：7 项规则 + 4 状态 + CheckConfig 阈值
-├── report_exporter.py          CSV 报告：四节结构 + 公式注入防护
+├── advice.py                   处理建议：检查项 × 状态 × 原因 → 文本（F07）
+├── extent_overlay.py           范围可视化：只加内存图层，不落盘（F06）
+├── config_store.py             配置存取：QgsSettings + 值域校验（F10）
+├── report_exporter.py          CSV 报告：五节结构 + 公式注入防护
 ├── resources.py                内嵌图标字节（不注册 Qt 资源，规避崩溃）
 ├── resources.qrc               Qt 资源描述
 ├── icon.png                    插件图标
@@ -139,11 +148,12 @@ python tools/check_syntax.py
 # 检查算法层：27 项结论断言
 "<QGIS>/bin/python-qgis-ltr.bat" tools/test_checker.py --dir sample_data
 
-# 界面层 / 外壳层 / 真实渲染层 / 缺陷回归
+# 界面层 / 外壳层 / 真实渲染层 / 缺陷回归 / 1.1 增量
 "<QGIS>/bin/python-qgis-ltr.bat" tools/test_ui_end_to_end.py . sample_data
 "<QGIS>/bin/python-qgis-ltr.bat" tools/test_plugin_lifecycle.py .
 "<QGIS>/bin/python-qgis-ltr.bat" tools/test_real_gui.py
 "<QGIS>/bin/python-qgis-ltr.bat" tools/test_regressions.py
+"<QGIS>/bin/python-qgis-ltr.bat" tools/test_v11.py
 ```
 
 打包（会校验 ZIP 结构能否被 QGIS 正确识别）：
@@ -163,6 +173,9 @@ python tools/package_plugin.py
 3. **无 CRS 的栅格**：三态逻辑已实现，但测试样本中无此类数据，该分支仅靠代码审查保证。
 4. **大文件性能**：插件只读属性不读像素，理论上与文件大小无关；数千文件时的列表刷新性能未实测。
 5. **非本地 GDAL 图层**：WMS/WMTS 等非 GDAL 提供者的图层无法获取 GeoTransform 与 NoData，会被拒绝并提示原因。
+6. **PyQt6 / QGIS 4 未实机验证**：代码只用 PyQt5 5.15 起同时存在的限定名枚举（`Qt.AlignmentFlag.AlignLeft` 这类），理论上兼容 PyQt6，但当前环境无 PyQt6 可测。
+7. **范围图层是显示用的**：F06 画的内存图层不会保存进工程，也不会进 CSV 报告；需要留档请截图或另存。
+8. **处理建议是通用方向**：F07 给的是处置方向和对应 QGIS 菜单，不替你判断业务约定。
 
 ---
 

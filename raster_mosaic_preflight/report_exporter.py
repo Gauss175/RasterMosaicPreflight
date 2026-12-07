@@ -49,7 +49,7 @@ report_exporter.py
     [第 1 节] 总体信息：检查时间、插件版本、QGIS 版本、基准图层、
               检查项、容差、总体结论
     [第 2 节] 图层明细：每个图层的基础属性 + 总体状态（一行一图层）
-    [第 3 节] 检查明细：每行 = 图层 × 检查项（状态 + 原因 + 规则 + 容差）
+    [第 3 节] 检查明细：每行 = 图层 × 检查项（状态 + 原因 + 规则 + 容差 + 处理建议）
 
 为什么不合并成一张超宽表：三节的列含义不同，硬合并会产出大量空单元格，
 反而更难读；分开后每节都能独立筛选/排序。
@@ -63,10 +63,13 @@ from datetime import datetime
 # 与 raster_checker 的状态字符串保持一致
 STATUS_ORDER = ["不兼容", "检查失败", "警告", "通过", "未检查"]
 
+#: F07 处理建议。advice 只依赖状态常量，不反向依赖本模块，因此不会循环导入。
+from . import advice  # noqa: E402  (放在状态常量之后更贴近使用处)
+
 #: 会被 Excel/WPS 当作公式起始的字符
 _FORMULA_PREFIX = ("=", "+", "-", "@", "\t", "\r")
 
-PLUGIN_VERSION_FALLBACK = "1.0.0"
+PLUGIN_VERSION_FALLBACK = "1.1.0"
 
 
 # ---------------------------------------------------------------------------
@@ -290,7 +293,8 @@ def _write_sections(writer, infos, rows, verdicts, context):
     writer.writerow(["检查明细（每行 = 图层 × 检查项）"])
     writer.writerow([
         "序号", "图层名称", "检查项", "检查状态", "本图层取值",
-        "基准图层", "基准取值", "异常原因", "判定规则", "所用容差", "数据源路径",
+        "基准图层", "基准取值", "异常原因", "判定规则", "所用容差",
+        "处理建议", "数据源路径",
     ])
     for idx, r in enumerate(rows or [], 1):
         writer.writerow([
@@ -304,6 +308,7 @@ def _write_sections(writer, infos, rows, verdicts, context):
             sanitize_cell(r.reason),
             sanitize_cell(r.rule),
             sanitize_cell(r.tolerance),
+            sanitize_cell(advice.advice_for(r)),
             sanitize_cell(r.source),
         ])
 
@@ -315,6 +320,26 @@ def _write_sections(writer, infos, rows, verdicts, context):
         if st in cnt:
             writer.writerow([sanitize_cell(st), cnt[st]])
     writer.writerow(["合计", sum(cnt.values())])
+
+    # ---------------- 第 5 节：处理建议 ----------------
+    # 把"每条异常该往哪个方向处理"集中在一节里，便于打印或转给同事。
+    # 这些只是提示，报告里也写明本插件不会自动执行任何处理。
+    suggestions = advice.batch_suggestions(rows or [])
+    writer.writerow([])
+    writer.writerow(["处理建议汇总（仅供参考，本插件不会自动修改数据）"])
+    if not suggestions:
+        writer.writerow(["本次检查没有需要处理的异常项。"])
+    else:
+        writer.writerow(["检查项", "检查状态", "涉及图层数", "处理建议"])
+        for item in suggestions:
+            writer.writerow([
+                sanitize_cell(item["item_label"]),
+                sanitize_cell(item["status"]),
+                item["layer_count"],
+                sanitize_cell(item["text"]),
+            ])
+        writer.writerow([])
+        writer.writerow([sanitize_cell(advice.overall_advice(rows or []))])
 
 
 def _layer_row(idx, verdict, info):

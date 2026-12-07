@@ -28,7 +28,12 @@ raster_mosaic_preflight.py
 import os
 
 from qgis.PyQt.QtGui import QIcon
-from qgis.PyQt.QtWidgets import QAction, QMessageBox
+from qgis.PyQt.QtWidgets import QMessageBox
+
+try:  # Qt5: QAction 在 QtWidgets；Qt6: 已移到 QtGui
+    from qgis.PyQt.QtGui import QAction
+except ImportError:  # pragma: no cover - 仅 Qt5 走到这里
+    from qgis.PyQt.QtWidgets import QAction
 
 from .ui.main_dialog import MainDialog
 
@@ -152,9 +157,16 @@ class RasterMosaicPreflight(object):
             "3. 在「基准图层」里选择比较的参照图层（默认第一个）。\n"
             "4. 勾选要执行的检查项，按需调整容差。\n"
             "5. 点「执行检查」，在结果表查看状态与原因。\n"
-            "6. 点「查看详情」可看到判定规则与所用容差，\n"
+            "6. 点「查看详情」可看到判定规则、所用容差与处理建议，\n"
             "   对来自工程的图层还能直接定位到该图层。\n"
-            "7. 点「导出 CSV」保存报告（UTF-8，Excel 可直接打开）。\n"
+            "7. 结果表最后一列「处理建议」会针对异常项给出处理方向，\n"
+            "   例如统一 CRS、重采样或对齐网格——只是提示，不会自动执行。\n"
+            "8. 用结果表上方的「显示」下拉框，可只看警告 / 不兼容 / 检查失败。\n"
+            "9. 改过检查项、容差或数据后，按钮会变成「重新检查」，点一下即可刷新。\n"
+            "10. 点「保存配置」记住常用的检查项与容差，下次打开自动恢复。\n"
+            "11. 需要确认覆盖关系时点「显示范围」，把各栅格范围画到地图上，\n"
+            "    用完点「清除范围」移除（只是内存图层，不写文件、不改数据）。\n"
+            "12. 点「导出 CSV」保存报告（UTF-8，Excel 可直接打开）。\n"
             "\n"
             "注意事项：\n"
             "· 本插件只读取属性，不修改、不重投影、不重采样任何原始数据。\n"

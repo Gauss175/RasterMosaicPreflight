@@ -21,6 +21,9 @@ main_dialog.py
     * raster_reader.read_raster / read_from_layer  —— 只负责读数据
     * raster_checker.RasterChecker                  —— 只负责判定
     * report_exporter.write_csv                     —— 只负责导出
+    * advice                                        —— 只负责把异常翻译成处理建议
+    * extent_overlay.ExtentOverlay                  —— 只负责把范围画到画布上
+    * config_store.ConfigStore                      —— 只负责记住检查参数
     * 本文件                                        —— 只负责把结果摆到界面上
 
 因此本文件里**没有任何栅格计算或规则判断**，全部通过调用上面三个模块完成。
@@ -46,9 +49,12 @@ from qgis.core import QgsProject
 from ..raster_reader import read_raster, read_from_layer, iter_project_rasters
 from ..raster_checker import (
     STATUS_PASS, STATUS_WARNING, STATUS_INCOMPAT,
-    STATUS_FAILED, STATUS_SKIPPED, CheckConfig, RasterChecker,
+    STATUS_FAILED, STATUS_SKIPPED, CHECK_ITEMS, CheckConfig, RasterChecker,
 )
 from .. import report_exporter
+from .. import advice
+from ..config_store import ConfigStore, config_from_ui
+from ..extent_overlay import ExtentOverlay
 
 UI_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        "main_dialog.ui")
@@ -82,12 +88,12 @@ class LayerPickerDialog(QDialog):
 
         self._layers = []          # [(layer, display_text)]
         self._list = QListWidget(self)
-        self._list.setSelectionMode(QListWidget.MultiSelection)
+        self._list.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
 
-        btn = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel,
+        btn = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
                                self)
-        btn.button(QDialogButtonBox.Ok).setText("添加所选")
-        btn.button(QDialogButtonBox.Cancel).setText("取消")
+        btn.button(QDialogButtonBox.StandardButton.Ok).setText("添加所选")
+        btn.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
         btn.accepted.connect(self.accept)
         btn.rejected.connect(self.reject)
 
@@ -108,12 +114,12 @@ class LayerPickerDialog(QDialog):
                 continue
             note = "" if (ptype == "gdal" or not ptype) else "（{} 来源，无法检查）".format(ptype)
             item = QListWidgetItem("{}{}".format(name, note))
-            item.setData(Qt.UserRole, layer_id)
+            item.setData(Qt.ItemDataRole.UserRole, layer_id)
             self._list.addItem(item)
             self._layers.append(layer_id)
 
     def selected_layer_ids(self):
-        return [i.data(Qt.UserRole) for i in self._list.selectedItems()]
+        return [i.data(Qt.ItemDataRole.UserRole) for i in self._list.selectedItems()]
 
 
 class MainDialog(QDialog):
@@ -138,10 +144,19 @@ class MainDialog(QDialog):
         self._context = None       # 报告上下文（导出用）
         self._checked = False      # 是否已成功执行过一次检查
         self._busy = False         # 防止重复提交（需求 E：检查期间避免重复提交）
+        #: F09：规则/数据改动后结果是否已过期。与 _checked 分开，是为了在
+        #: 结果过期时仍然把上一次的结果留在界面上供人对照，而不是直接清空——
+        #: 用户改容差往往就是想看"改了参数结果差多少"。
+        self._dirty = False
+        #: F10：配置读写。这里先建好，界面初始化完成后立刻载入一次。
+        self._config_store = ConfigStore()
+        #: F06：范围可视化。画布在真正要画的时候才去取（脚本化调用时没有画布）。
+        self._overlay = ExtentOverlay(self.project)
 
         self._setup_tables()
         self._setup_filter()
         self._connect_signals()
+        self._apply_saved_config()
 
         self.progressBar.setVisible(False)
         self.btnExport.setEnabled(False)
@@ -158,13 +173,18 @@ class MainDialog(QDialog):
             table.verticalHeader().setVisible(False)
             table.setWordWrap(False)
 
-        # 结果表按内容自适应，但"异常原因"列允许很长，给它较大初值
+        # 结果表按内容自适应，但"异常原因""处理建议"两列允许很长，给较大初值。
+        # 最后一列（处理建议）用拉伸填满剩余宽度，避免右侧留大片空白。
+        # 表头用短名：7 列挤在半屏宽度里，长表头会被省略成"常原因 / 说"，
+        # 反而比短名更难读；完整含义放在单元格 tooltip 与"查看详情"里。
+        self.tblResults.setHorizontalHeaderLabels(
+            ["图层名称", "检查项", "状态", "本图层值", "基准值", "异常原因", "处理建议"])
         header = self.tblResults.horizontalHeader()
         header.setStretchLastSection(True)
-        for col in range(self.tblResults.columnCount() - 1):
-            self.tblResults.setColumnWidth(
-                col, [160, 110, 80, 150, 150, 300][col]
-                if col < 6 else 120)
+        widths = [108, 74, 68, 76, 76, 112]
+        for col, width in enumerate(widths):
+            if col < self.tblResults.columnCount():
+                self.tblResults.setColumnWidth(col, width)
 
         self.tblLayers.setColumnWidth(0, 170)
         self.tblLayers.setColumnWidth(1, 210)
@@ -172,6 +192,16 @@ class MainDialog(QDialog):
         self.tblLayers.horizontalHeader().setStretchLastSection(True)
 
         self.tblInfo.horizontalHeader().setStretchLastSection(True)
+
+        # 左侧只放"选择数据 + 待检查列表"，右侧需要容纳 7 列结果表。
+        # 不在 .ui 里写死 splitter 尺寸，是因为 .ui 的尺寸换算受 DPI 影响，
+        # 在高分屏上会得到和设计值不同的实际宽度；按比例给一个初始分配即可，
+        # 用户仍可自由拖动。
+        try:
+            total = max(self.width(), 1000)
+            self.splitterMain.setSizes([int(total * 0.30), int(total * 0.70)])
+        except (AttributeError, TypeError):   # pragma: no cover - 老版本 .ui
+            pass
 
     def _setup_filter(self):
         """结果过滤下拉框（需求 D：异常筛选可扩展）。"""
@@ -182,6 +212,38 @@ class MainDialog(QDialog):
         self.cmbFilter.addItem("仅警告", STATUS_WARNING)
         self.cmbFilter.addItem("仅检查失败", STATUS_FAILED)
         self.cmbFilter.addItem("仅通过", STATUS_PASS)
+        self.cmbFilter.addItem("仅未检查", STATUS_SKIPPED)
+
+    def _refresh_filter_labels(self):
+        """把各状态条数直接写进下拉选项文字（F08）。
+
+        只在选中某一项后才知道"还有多少条在别的类别里"是件很费劲的事，
+        所以把计数放进选项文字；同时把"仅异常项"的数值单列出来，
+        因为拼接前真正需要处理的就是这一部分。
+        """
+        cnt = {}
+        for row in self._rows:
+            cnt[row.status] = cnt.get(row.status, 0) + 1
+        bad_n = (cnt.get(STATUS_WARNING, 0) + cnt.get(STATUS_INCOMPAT, 0)
+                 + cnt.get(STATUS_FAILED, 0))
+        labels = [
+            ("全部结果", "all", len(self._rows)),
+            ("仅异常项（警告 / 不兼容 / 检查失败）", "bad", bad_n),
+            ("仅不兼容", STATUS_INCOMPAT, cnt.get(STATUS_INCOMPAT, 0)),
+            ("仅警告", STATUS_WARNING, cnt.get(STATUS_WARNING, 0)),
+            ("仅检查失败", STATUS_FAILED, cnt.get(STATUS_FAILED, 0)),
+            ("仅通过", STATUS_PASS, cnt.get(STATUS_PASS, 0)),
+            ("仅未检查", STATUS_SKIPPED, cnt.get(STATUS_SKIPPED, 0)),
+        ]
+        current = self.cmbFilter.currentData()
+        blocker = self.cmbFilter.blockSignals(True)
+        self.cmbFilter.clear()
+        for text, data, count in labels:
+            # 未检查项为 0 时也保留该选项，避免选项在不同次检查间跳来跳去
+            self.cmbFilter.addItem("{}（{}）".format(text, count), data)
+        idx = self.cmbFilter.findData(current)
+        self.cmbFilter.setCurrentIndex(idx if idx >= 0 else 0)
+        self.cmbFilter.blockSignals(blocker)
 
     def _connect_signals(self):
         self.btnAddProjectLayers.clicked.connect(self.on_add_project_layers)
@@ -195,6 +257,17 @@ class MainDialog(QDialog):
         self.btnSelectAllItems.clicked.connect(self.on_toggle_all_items)
         self.spnResRelTol.valueChanged.connect(self._on_tolerance_changed)
         self.spnGridTol.valueChanged.connect(self._on_tolerance_changed)
+        # 每个检查项复选框单独接信号：以前只有"全选"和"容差"会提示重检，
+        # 用户单独取消一项时界面毫无反应，容易拿着旧结果去拼接。
+        for _key, box in self._item_checkboxes():
+            box.toggled.connect(self._on_item_toggled)
+
+        self.btnSaveConfig.clicked.connect(self.on_save_config)
+        self.btnLoadConfig.clicked.connect(self.on_load_config)
+        self.btnResetConfig.clicked.connect(self.on_reset_config)
+
+        self.btnShowExtent.clicked.connect(self.on_show_extent)
+        self.btnClearExtent.clicked.connect(self.on_clear_extent)
 
         self.btnRun.clicked.connect(self.on_run_check)
         self.btnExport.clicked.connect(self.on_export_csv)
@@ -221,7 +294,7 @@ class MainDialog(QDialog):
 
         dlg = LayerPickerDialog(self)
         dlg.set_layers(items)
-        if dlg.exec_() != QDialog.Accepted:
+        if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         ids = dlg.selected_layer_ids()
         if not ids:
@@ -271,8 +344,8 @@ class MainDialog(QDialog):
                 self, "文件较多",
                 "在该文件夹中发现 {} 个栅格文件，全部读取元数据可能需要一些时间。\n"
                 "是否继续？".format(len(found)),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-            if ret != QMessageBox.Yes:
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
+            if ret != QMessageBox.StandardButton.Yes:
                 return
         self._add_paths(found)
 
@@ -374,8 +447,8 @@ class MainDialog(QDialog):
             self, "确认清空",
             "将清空待检查列表和已有检查结果，是否继续？\n"
             "（不会删除任何磁盘文件）",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if ret != QMessageBox.Yes:
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if ret != QMessageBox.StandardButton.Yes:
             return
         self.infos = []
         self._invalidate_result()
@@ -431,15 +504,46 @@ class MainDialog(QDialog):
         self.cmbBaseline.blockSignals(False)
 
     def _on_baseline_changed(self, _index):
-        """改基准后旧结果失效，提示用户重新检查。"""
-        if self._checked:
-            self.set_status("基准图层已更改，请重新执行检查以刷新结果。")
-            self.btnExport.setEnabled(False)
+        """改基准后旧结果失效（F09）。"""
+        self._mark_dirty("基准图层已更改")
 
     def _on_tolerance_changed(self, _value):
-        if self._checked:
-            self.set_status("容差已更改，请重新执行检查以刷新结果。")
-            self.btnExport.setEnabled(False)
+        """改容差后旧结果失效（F09）。"""
+        self._mark_dirty("容差已更改")
+
+    def _on_item_toggled(self, _checked):
+        """单独勾选/取消某个检查项后旧结果失效（F09）。"""
+        self._mark_dirty("检查项已更改")
+
+    def _mark_dirty(self, cause):
+        """把已有结果标记为"已过期"，但不立刻清空。
+
+        设计取舍：清空会让用户失去对照（改一个容差就把上次结果全擦掉，
+        没法比较），因此这里保留表格内容、只在状态栏提示并高亮重检按钮。
+        导出按钮同时禁用——避免把过期结果当成果导出去。
+        `chkAutoRecheck` 关掉时只改按钮高亮，不写提示文案，给"我知道在做什么"
+        的用户一个安静的界面。
+        """
+        if not self._checked:
+            return
+        self._dirty = True
+        self.btnExport.setEnabled(False)
+        self._update_run_button()
+        if self.chkAutoRecheck.isChecked():
+            self.set_status(
+                "{}，当前结果已过期（仍在下方保留供对照）。请点击「重新检查」刷新。"
+                .format(cause))
+
+    def _update_run_button(self):
+        """按状态决定「执行检查 / 重新检查」的文案与强调（F09）。"""
+        if self._dirty and self._checked:
+            self.btnRun.setText("重新检查")
+            self.btnRun.setStyleSheet(
+                "QPushButton { background-color: #fff3cd; border: 1px solid #8a6100; "
+                "color: #6b4b00; font-weight: bold; }")
+        else:
+            self.btnRun.setText("执行检查")
+            self.btnRun.setStyleSheet("")
 
     # ==============================================================
     # C. 检查规则
@@ -465,9 +569,10 @@ class MainDialog(QDialog):
         target = not any(box.isChecked() for box in boxes)
         for box in boxes:
             box.setChecked(target)
-        if self._checked:
-            self.set_status("检查项已更改，请重新执行检查以刷新结果。")
-            self.btnExport.setEnabled(False)
+        # setChecked 会触发每个复选框的 toggled → _on_item_toggled → _mark_dirty，
+        # 但只在状态真的变化时才触发。这里再显式调一次，保证"本来就全选、
+        # 又点了一下全选"这种无变化的情形也能给出正确提示。
+        self._mark_dirty("检查项已更改")
 
     def _build_config(self):
         """从界面控件构造 CheckConfig。
@@ -523,6 +628,7 @@ class MainDialog(QDialog):
                 self.infos, rows, verdicts, checker.baseline, config,
                 enabled, baseline_key=baseline_key)
             self._checked = True
+            self._dirty = False
         except Exception as exc:  # noqa: BLE001
             # 算法层声明永不抛异常；真抛了说明是插件缺陷，
             # 这里兜底给用户一个可读提示，而不是让 QGIS 崩掉。
@@ -537,6 +643,8 @@ class MainDialog(QDialog):
         self._refresh_result_table()
         self._refresh_info_table()
         self._update_overall_label()
+        self._update_run_button()
+        self._update_overlay_hint()
         self.btnExport.setEnabled(True)
         if self._context:
             self.set_status("检查完成：{} 条结果，时间 {}".format(
@@ -561,13 +669,38 @@ class MainDialog(QDialog):
             table.setItem(r, 3, self._item(row.value))
             table.setItem(r, 4, self._item(row.baseline_value))
             table.setItem(r, 5, self._item(row.reason))
+            advice_item = self._item(advice.advice_for(row))
+            advice_item.setToolTip(advice_item.text())
+            table.setItem(r, 6, advice_item)
             # 把完整对象挂到第一列，供"查看详情"取用；比反查下标更稳
-            table.item(r, 0).setData(Qt.UserRole, row)
+            table.item(r, 0).setData(Qt.ItemDataRole.UserRole, row)
             table.item(r, 0).setToolTip("数据源：{}\n判定规则：{}\n所用容差：{}"
                                         .format(row.source, row.rule,
                                                 row.tolerance))
         table.blockSignals(False)
         table.resizeRowsToContents()
+        self._refresh_filter_labels()
+        self._update_empty_hint(len(rows))
+
+    def _update_empty_hint(self, shown):
+        """结果表为空时给一句"为什么空"的说明（F08）。
+
+        筛出 0 行有两种完全不同的原因：还没检查、或者当前筛选条件下确实没有。
+        只说"空表"会让人以为是程序出错，所以按情况区分文案。
+        """
+        table = self.tblResults
+        if shown == 0 and not self._rows:
+            table.setToolTip("尚未执行检查，表格为空。")
+        elif shown == 0:
+            table.setToolTip(
+                "当前筛选条件下没有匹配的结果（共 {} 条）。"
+                "可切换「显示」下拉框查看其它类别。".format(len(self._rows)))
+        else:
+            total = len(self._rows)
+            if shown < total:
+                table.setToolTip("已筛选：显示 {} / {} 条结果。".format(shown, total))
+            else:
+                table.setToolTip("共 {} 条结果。".format(total))
 
     def _filtered_rows(self, mode):
         if mode == "all" or not mode:
@@ -644,6 +777,156 @@ class MainDialog(QDialog):
         self.lblOverall.setText("；".join(parts) + "。")
 
     # ==============================================================
+    # F06 范围可视化
+    # ==============================================================
+    def _canvas(self):
+        """取当前地图画布；脚本化调用（iface 为 None）时返回 None。"""
+        if self.iface is None:
+            return None
+        try:
+            return self.iface.mapCanvas()
+        except Exception:  # noqa: BLE001
+            return None
+
+    def on_show_extent(self):
+        """把各栅格范围画到画布上（只读辅助显示）。"""
+        if not self.infos:
+            QMessageBox.information(self, "没有数据",
+                                    "请先添加要检查的栅格图层或文件。")
+            return
+        canvas = self._canvas()
+        if canvas is None:
+            QMessageBox.information(
+                self, "没有地图画布",
+                "当前环境没有可用的地图画布，无法显示范围。\n"
+                "在 QGIS 主窗口中打开本插件即可使用该功能。")
+            return
+
+        overlay = ExtentOverlay(self.project, canvas)
+        ok, message = overlay.refresh(self.infos, self._verdicts)
+        # 保留一个实例句柄，便于"清除"时复用同一对象
+        self._overlay = overlay
+        self.set_status(message)
+        self._update_overlay_hint()
+        if not ok:
+            QMessageBox.information(self, "无法显示范围", message)
+
+    def on_clear_extent(self):
+        """移除插件生成的全部范围辅助图层。"""
+        removed = self._overlay.clear()
+        canvas = self._canvas()
+        if canvas is not None:
+            try:
+                canvas.refresh()
+            except Exception:  # noqa: BLE001 # nosec B110 - 无画布时跳过刷新
+                pass
+        if removed:
+            self.set_status("已移除 {} 个范围辅助图层（原始数据未受影响）。"
+                            .format(removed))
+        else:
+            self.set_status("当前没有需要清除的范围辅助图层。")
+        self._update_overlay_hint()
+
+    def _update_overlay_hint(self):
+        """在列表下方提示当前画布上有多少个辅助图层。"""
+        try:
+            count = ExtentOverlay.layer_count(self.project)
+        except Exception:  # noqa: BLE001
+            count = 0
+        if count:
+            self.lblOverlayHint.setText(
+                "当前地图上有 {} 个范围辅助图层（内存图层，不写入磁盘）。"
+                .format(count))
+        else:
+            self.lblOverlayHint.setText("范围图层仅用于显示，不参与检查计算。")
+
+    # ==============================================================
+    # F10 配置保存 / 载入
+    # ==============================================================
+    def _collect_config(self):
+        """把界面当前状态收成一份配置。"""
+        return config_from_ui(
+            self._enabled_items(),
+            self.spnResRelTol.value(),
+            self.spnGridTol.value(),
+            self.chkAutoRecheck.isChecked())
+
+    def _apply_config(self, cfg):
+        """把一份配置写回界面控件。"""
+        wanted = set(cfg.items)
+        for key, box in self._item_checkboxes():
+            box.blockSignals(True)
+            box.setChecked(key in wanted)
+            box.blockSignals(False)
+        for spin, value in ((self.spnResRelTol, cfg.res_rel_tol),
+                            (self.spnGridTol, cfg.grid_abs_tol)):
+            spin.blockSignals(True)
+            spin.setValue(float(value))
+            spin.blockSignals(False)
+        self.chkAutoRecheck.blockSignals(True)
+        self.chkAutoRecheck.setChecked(bool(cfg.auto_recheck))
+        self.chkAutoRecheck.blockSignals(False)
+
+    def _apply_saved_config(self):
+        """启动时载入上次保存的配置；没有保存过就保持 .ui 里的默认值。"""
+        try:
+            cfg, is_saved = self._config_store.load()
+        except Exception:  # noqa: BLE001 # nosec B110 - 配置损坏时用默认值启动
+            return
+        if not is_saved:
+            self._update_overlay_hint()
+            return
+        self._apply_config(cfg)
+        saved_at = self._config_store.saved_at()
+        self.set_status(
+            "已载入上次保存的检查配置{}。".format(
+                "（{}）".format(saved_at) if saved_at else ""))
+        self._update_overlay_hint()
+
+    def on_save_config(self):
+        """保存当前检查项与容差（F10）。"""
+        cfg = self._collect_config()
+        ok, message = self._config_store.save(cfg)
+        if ok:
+            self.set_status("{}当前设置：{}".format(message, cfg.describe()))
+        else:
+            QMessageBox.warning(self, "保存失败", message)
+
+    def on_load_config(self):
+        """重新载入已保存的配置（F10）。"""
+        cfg, is_saved = self._config_store.load()
+        if not is_saved:
+            QMessageBox.information(
+                self, "没有已保存的配置",
+                "还没有保存过检查配置。先调好检查项与容差，再点「保存配置」。")
+            return
+        self._apply_config(cfg)
+        self._mark_dirty("已切换检查配置")
+        saved_at = self._config_store.saved_at()
+        self.set_status("已载入检查配置{}：{}".format(
+            "（{}）".format(saved_at) if saved_at else "", cfg.describe()))
+
+    def on_reset_config(self):
+        """清除已保存配置并回到默认值（F10）。"""
+        ret = QMessageBox.question(
+            self, "恢复默认配置",
+            "将清除本插件保存的检查项与容差设置，恢复为默认值。\n"
+            "（不会影响任何栅格数据）",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if ret != QMessageBox.StandardButton.Yes:
+            return
+        ok, message = self._config_store.reset()
+        if not ok:
+            QMessageBox.warning(self, "恢复失败", message)
+            return
+        self._apply_config(config_from_ui(
+            [key for key, _label in CHECK_ITEMS],
+            CheckConfig().res_rel_tol, CheckConfig().grid_abs_tol, True))
+        self._mark_dirty("已恢复默认检查配置")
+        self.set_status(message)
+
+    # ==============================================================
     # D. 详情
     # ==============================================================
     def _on_result_selected(self):
@@ -656,7 +939,7 @@ class MainDialog(QDialog):
         if not items:
             QMessageBox.information(self, "未选择", "请先选择一行结果。")
             return
-        row = items[0].data(Qt.UserRole)
+        row = items[0].data(Qt.ItemDataRole.UserRole)
         if row is None:
             return
 
@@ -681,6 +964,10 @@ class MainDialog(QDialog):
             "判定规则：{}".format(row.rule or "（无）"),
             "所用容差：{}".format(row.tolerance or "（无）"),
         ]
+        suggestion = advice.advice_for(row)
+        if suggestion:
+            lines += ["", "处理建议（仅供参考，插件不会自动改动数据）：",
+                      "  " + suggestion]
         if row.detail:
             lines += ["", "补充信息：", row.detail]
         if info is not None and info.notes:
@@ -688,18 +975,18 @@ class MainDialog(QDialog):
 
         dlg = QMessageBox(self)
         dlg.setWindowTitle("检查详情")
-        dlg.setIcon(QMessageBox.Warning if row.status in (
-            STATUS_WARNING, STATUS_INCOMPAT, STATUS_FAILED) else QMessageBox.Information)
+        dlg.setIcon(QMessageBox.Icon.Warning if row.status in (
+            STATUS_WARNING, STATUS_INCOMPAT, STATUS_FAILED) else QMessageBox.Icon.Information)
         dlg.setText("\n".join(lines))
-        dlg.setStandardButtons(QMessageBox.Ok)
+        dlg.setStandardButtons(QMessageBox.StandardButton.Ok)
 
         # 只有来自工程的图层才能定位（文件导入的图层没在工程里）
         can_locate = (info is not None and info.layer_id
                       and self.project.mapLayer(info.layer_id) is not None)
         locate_btn = None
         if can_locate:
-            locate_btn = dlg.addButton("定位到该图层", QMessageBox.ActionRole)
-        dlg.exec_()
+            locate_btn = dlg.addButton("定位到该图层", QMessageBox.ButtonRole.ActionRole)
+        dlg.exec()
         if locate_btn is not None and dlg.clickedButton() is locate_btn:
             self._locate_layer(info.layer_id)
 
@@ -743,8 +1030,8 @@ class MainDialog(QDialog):
             ret = QMessageBox.question(
                 self, "文件已存在",
                 "目标文件已存在：\n{}\n\n是否覆盖？".format(path),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-            if ret != QMessageBox.Yes:
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if ret != QMessageBox.StandardButton.Yes:
                 return
             overwrite = True
 
@@ -766,7 +1053,7 @@ class MainDialog(QDialog):
     def _item(self, text):
         """构造一个不可编辑的表格单元。"""
         item = QTableWidgetItem("" if text is None else str(text))
-        item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         return item
 
     def _set_busy(self, busy, message=""):
@@ -774,7 +1061,10 @@ class MainDialog(QDialog):
         self._busy = busy
         for widget in (self.btnAddProjectLayers, self.btnAddFiles,
                        self.btnAddFolder, self.btnRemove, self.btnClear,
-                       self.btnRun, self.btnExport, self.btnSelectAllItems):
+                       self.btnRun, self.btnExport, self.btnSelectAllItems,
+                       self.btnShowExtent, self.btnClearExtent,
+                       self.btnSaveConfig, self.btnLoadConfig,
+                       self.btnResetConfig):
             widget.setEnabled(not busy)
         if busy:
             self.progressBar.setVisible(True)
@@ -783,8 +1073,9 @@ class MainDialog(QDialog):
             self.progressBar.setVisible(False)
             self.progressBar.setMaximum(100)
             self.progressBar.setValue(0)
-            # 恢复按钮可用性：导出按钮还取决于是否已有结果
-            self.btnExport.setEnabled(bool(self._checked))
+            # 恢复按钮可用性：导出按钮还取决于是否已有结果，
+            # 且结果过期时不允许导出（F09）
+            self.btnExport.setEnabled(bool(self._checked) and not self._dirty)
         if message:
             self.set_status(message)
         QApplication.processEvents()
@@ -803,11 +1094,14 @@ class MainDialog(QDialog):
         """列表变化后旧结果作废，避免"结果与列表不一致"的错觉。"""
         if self._checked:
             self._checked = False
+            self._dirty = False
             self._rows = []
             self._verdicts = []
             self._context = None
             self.tblResults.setRowCount(0)
             self.btnExport.setEnabled(False)
+        self._update_run_button()
+        self._update_empty_hint(0)
 
     def _last_dir(self):
         """记住上次使用的目录，避免每次都从根目录翻。"""

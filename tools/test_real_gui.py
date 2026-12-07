@@ -102,6 +102,11 @@ class CaptureBox(object, metaclass=_MsgBoxMeta):
     def exec_(self):
         return 0
 
+    # Qt6 把 exec_ 改名为 exec；插件代码现在调用 exec()，
+    # 桩必须同时提供，否则会退回到真实 QMessageBox 的未绑定方法而报错。
+    def exec(self):
+        return 0
+
     @classmethod
     def information(cls, *a, **k):
         CaptureBox.calls.append(a[2] if len(a) > 2 else "")

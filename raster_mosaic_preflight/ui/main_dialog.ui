@@ -154,6 +154,40 @@
             </item>
            </layout>
           </item>
+          <item>
+           <layout class="QHBoxLayout" name="overlayLayout">
+            <item>
+             <widget class="QPushButton" name="btnShowExtent">
+              <property name="text">
+               <string>显示范围</string>
+              </property>
+              <property name="toolTip">
+               <string>把各栅格的空间范围画成内存图层叠加到地图上，用于直观判断覆盖与重叠关系。只做显示，不会修改任何原始数据，也不会写出文件。</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnClearExtent">
+              <property name="text">
+               <string>清除范围</string>
+              </property>
+              <property name="toolTip">
+               <string>移除插件生成的全部范围辅助图层。</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="QLabel" name="lblOverlayHint">
+            <property name="text">
+             <string>范围图层仅用于显示，不参与检查计算。</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
          </layout>
         </widget>
        </item>
@@ -277,6 +311,49 @@
             </property>
            </widget>
           </item>
+          <item row="3" column="0">
+           <widget class="QCheckBox" name="chkAutoRecheck">
+            <property name="checked">
+             <bool>true</bool>
+            </property>
+            <property name="text">
+             <string>变化后提示重检</string>
+            </property>
+            <property name="toolTip">
+             <string>勾选后，一旦数据列表、基准图层、检查项或容差发生变化，插件会在状态栏提示并高亮「重新检查」按钮，避免拿过期结果去拼接。</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="1">
+           <widget class="QPushButton" name="btnLoadConfig">
+            <property name="text">
+             <string>载入配置</string>
+            </property>
+            <property name="toolTip">
+             <string>重新载入上次保存的检查项与容差（插件打开时已自动载入一次）。</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="2">
+           <widget class="QPushButton" name="btnSaveConfig">
+            <property name="text">
+             <string>保存配置</string>
+            </property>
+            <property name="toolTip">
+             <string>把当前的检查项勾选与容差保存到本机 QGIS 设置，下次打开插件自动恢复。只保存参数，不保存数据。</string>
+            </property>
+           </widget>
+          </item>
+          <item row="3" column="3">
+           <widget class="QPushButton" name="btnResetConfig">
+            <property name="text">
+             <string>恢复默认</string>
+            </property>
+            <property name="toolTip">
+             <string>清除已保存的检查配置，回到插件默认的检查项与容差。</string>
+            </property>
+           </widget>
+          </item>
           <item row="2" column="3">
            <widget class="QDoubleSpinBox" name="spnGridTol">
             <property name="decimals">
@@ -385,6 +462,11 @@
                 <column>
                  <property name="text">
                   <string>异常原因 / 说明</string>
+                 </property>
+                </column>
+                <column>
+                 <property name="text">
+                  <string>处理建议</string>
                  </property>
                 </column>
                </widget>

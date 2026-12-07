@@ -128,6 +128,11 @@ class _FakeMsgBox(object, metaclass=_MsgBoxMeta):
         type(self).calls.append((type(self).Information, "详情", self._text))
         return 0
 
+    # Qt6 把 exec_ 改名为 exec；插件代码现在调用 exec()，
+    # 桩必须同时提供，否则会退回到真实 QMessageBox 的未绑定方法而报错。
+    def exec(self):
+        return self.exec_()
+
     def clickedButton(self):
         return None
 
@@ -173,7 +178,7 @@ def main():
     dlg = MainDialog(FakeIface())
     check(dlg is not None, "MainDialog 构造成功")
     check(dlg.tblLayers.columnCount() == 3, "待检查表 3 列")
-    check(dlg.tblResults.columnCount() == 6, "结果表 6 列")
+    check(dlg.tblResults.columnCount() == 7, "结果表 7 列（1.1 新增处理建议列）")
     check(dlg.tblInfo.columnCount() == 14, "基础信息表 14 列")
     check(dlg.btnExport.isEnabled() is False, "初始状态导出按钮禁用")
     check("尚未" in dlg.lblOverall.text(), "初始总体提示为『尚未…』")
