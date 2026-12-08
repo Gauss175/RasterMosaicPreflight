@@ -5,7 +5,7 @@ qgisMaximumVersion=3.99
 description=Pre-flight compatibility checker for rasters before mosaicking: batch-reads CRS, resolution, band count, data type, NoData, extent and pixel-grid alignment, classifies each check as pass / warning / incompatible / failed, suggests a fix direction for every problem, filters results by status, draws layer extents on the map as read-only memory layers, and exports a CSV report. Read-only, never modifies source rasters. 栅格拼接前置检查工具：批量检查多幅栅格的 CRS、分辨率、波段数、数据类型、NoData、范围与网格对齐，判定通过/警告/不兼容/检查失败，给出处理建议，可按状态筛选，并把各栅格范围以只读内存图层画到地图上，导出 CSV 报告；待检查列表对超长文件名做首尾保留的中间省略，并直接给出每个图层的问题摘要。只读不修改原始栅格。
 version=1.2.0
 author=BinBin
-email=216529892+Gauss175@users.noreply.github.com
+email=3183705784@qq.com
 about=Pre-flight compatibility checker for raster mosaicking. It is a checker, not a mosaicker: it reads raster metadata and reports whether the inputs are compatible, so you can fix problems before running a long mosaicking job.
     在多幅栅格执行拼接之前，批量检查数据兼容性并生成检查报告。
     <p>本插件是"拼接前置检查工具"，不是栅格拼接器，也不是通用的数据健康检查平台。
