@@ -42,6 +42,7 @@ from qgis.PyQt.QtGui import QBrush, QColor
 from qgis.PyQt.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFileDialog, QListWidgetItem,
     QMessageBox, QTableWidgetItem, QVBoxLayout, QListWidget, QLabel,
+    QHeaderView,
 )
 
 from qgis.core import QgsProject
@@ -53,6 +54,7 @@ from ..raster_checker import (
 )
 from .. import report_exporter
 from .. import advice
+from .. import display
 from ..config_store import ConfigStore, config_from_ui
 from ..extent_overlay import ExtentOverlay
 
@@ -186,12 +188,58 @@ class MainDialog(QDialog):
             if col < self.tblResults.columnCount():
                 self.tblResults.setColumnWidth(col, width)
 
-        self.tblLayers.setColumnWidth(0, 170)
-        self.tblLayers.setColumnWidth(1, 210)
-        self.tblLayers.setColumnWidth(2, 90)
-        self.tblLayers.horizontalHeader().setStretchLastSection(True)
+        # 初值按"左侧面板默认约 540 px"反推：名称 130 + 摘要 200 + 状态 84
+        # = 414，剩下的约 120 px 都给路径列。四列之和小于可视宽度，
+        # 所以打开时不会出现横向滚动条（这是实测截图里真实出现过的毛病：
+        # 初值给太大，状态列被切掉一半，只剩一个"读"字）。
+        self.tblLayers.setColumnWidth(0, 130)
+        self.tblLayers.setColumnWidth(1, 200)
+        self.tblLayers.setColumnWidth(2, 84)
+        self.tblLayers.setColumnWidth(3, 90)
+
+        # ---- UI-01：长名称的列宽策略 ----
+        # 列序刻意是「名称 / 问题摘要 / 读取状态 / 数据源路径」：
+        # 左侧面板只有 300—400 px 宽，四列放不下。把最长的"数据源路径"
+        # 放在最后一列，窗口不够宽时被推出可视区的是它（本来也可以悬停查看），
+        # 而"名称 + 问题摘要 + 状态"这三个决定判断的列始终可见。
+        # 早期版本把路径放在第 2 列，结果摘要列被挤到可视区之外，必须横向
+        # 滚动才能看到——那正是 UI-01 要消灭的情形。
+        #   * 名称列：Interactive，用户可拖动（UI-01-02 的硬要求）；
+        #   * 问题摘要列：Interactive，给一个够读的初值，且**不会**被名称列挤压；
+        #   * 状态列：固定 84 px，永远完整显示"读取成功"这种状态词；
+        #   * 路径列：Interactive + "最后列拉伸"，吃掉剩余宽度。它是四列里
+        #     最长、也最适合"让位"的一列：用户把名称列拖宽时，先收缩的是
+        #     路径列，"名称 + 摘要 + 状态"这三列保持原样——这正是 UI-01
+        #     要的"拖动名称列不挤压核心摘要列"。
+        #     这里不用 ResizeMode.Stretch：Stretch 模式下 Qt 会按"平均分
+        #     剩余空间"重新算宽，多个 Stretch 列之间会互相挤，实测会在
+        #     1280 px 窗口下反而撑出横向滚动条。setStretchLastSection 只
+        #     让最后一列吸收差额，行为最可预期。
+        hdr = self.tblLayers.horizontalHeader()
+        hdr.setStretchLastSection(True)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        # 状态列用 Interactive + 固定 84 px，而不是 ResizeToContents：
+        # ResizeToContents 在"名称列被拖得很宽、总宽超出可视区"时会跟着
+        # 被压缩到只剩一个字（实测变成"读"），状态词反而看不清了。
+        # 固定宽度后超宽只会出现横向滚动条，不会牺牲任何一列的文字完整性。
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        # 最小节宽：防止把名称列拖成 0 宽（看起来像界面坏了）。
+        # 注意这是 QHeaderView 的方法，不是 QTableWidget 的。
+        hdr.setMinimumSectionSize(60)
 
         self.tblInfo.horizontalHeader().setStretchLastSection(True)
+
+        # 结果表的名称列同样可拖动；其余列维持固定初值。
+        # 这里仍保留"最后一列拉伸"，因为处理建议列本来就是吃剩余宽度的。
+        rhdr = self.tblResults.horizontalHeader()
+        rhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        rhdr.setMinimumSectionSize(120)
+
+        # 列宽一变就重算名称列的中间省略，保证"拖窄了也不会丢尾部波段号"
+        hdr.sectionResized.connect(self._on_layer_header_resized)
+        rhdr.sectionResized.connect(self._on_result_header_resized)
 
         # 左侧只放"选择数据 + 待检查列表"，右侧需要容纳 7 列结果表。
         # 不在 .ui 里写死 splitter 尺寸，是因为 .ui 的尺寸换算受 DPI 影响，
@@ -199,7 +247,12 @@ class MainDialog(QDialog):
         # 用户仍可自由拖动。
         try:
             total = max(self.width(), 1000)
-            self.splitterMain.setSizes([int(total * 0.30), int(total * 0.70)])
+            # 0.40 而不是 0.30：左侧四列（名称/摘要/状态/路径）在 0.30 时
+            # 只剩约 360 px，"问题摘要"被压到几十像素，只能显示"通过…"，
+            # 违背 UI-01 的初衷。0.40 时摘要列约有 180 px，能显示
+            # "不兼容：像元分辨率、像元网格对齐"这样的完整短句。
+            # 右侧结果表本来就可横向滚动，让出 10% 不影响 7 列的可用性。
+            self.splitterMain.setSizes([int(total * 0.45), int(total * 0.55)])
         except (AttributeError, TypeError):   # pragma: no cover - 老版本 .ui
             pass
 
@@ -458,13 +511,27 @@ class MainDialog(QDialog):
     # B. 待检查列表
     # ==============================================================
     def _refresh_layer_table(self):
-        """按 self.infos 重建列表，并同步基准下拉框。"""
+        """按 self.infos 重建列表，并同步基准下拉框。
+
+        UI-01 要点（四列：名称 / 问题摘要 / 读取状态 / 数据源路径）
+        ----------------------------------------------------------
+        * 名称列与路径列的超长文本用"中间省略"，首尾都保留；完整文本存在
+          单元格的 UserRole+1，悬停提示里给出完整名称与完整路径。
+        * 第 2 列"问题摘要"直接说清这个图层的问题是什么（哪个检查项不兼容），
+          不必点开详情就能判断；没有问题时显示"未检查"或"通过（N 项）"。
+        * 行与图层的对应关系**只**由 self.infos 的下标与 RasterInfo.key 决定，
+          与显示文本无关——同名文件放在不同目录也不会串行。
+        """
         table = self.tblLayers
         table.blockSignals(True)
         table.setRowCount(len(self.infos))
         for row, info in enumerate(self.infos):
-            table.setItem(row, 0, self._item(info.name))
-            table.setItem(row, 1, self._item(info.source))
+            # ---- 名称列 ----
+            name_tip = display.name_tooltip(info.name, info.source,
+                                            "" if info.ok else (info.error or ""))
+            self._fill_name_cell(table, row, 0, info.name, name_tip)
+
+            # ---- 读取状态列（ResizeToContents，文本不会被截断）----
             state = "读取成功" if info.ok else (info.error or "读取失败")
             if not info.ok:
                 state = "读取失败：" + state if not state.startswith("读取失败") else state
@@ -473,15 +540,80 @@ class MainDialog(QDialog):
             cell.setBackground(QBrush(bg))
             cell.setForeground(QBrush(fg))
             if info.origin == "project":
-                cell.setToolTip("来源：QGIS 工程图层")
+                cell.setToolTip("来源：QGIS 工程图层\n{}".format(info.source or ""))
+            else:
+                cell.setToolTip(state)
             table.setItem(row, 2, cell)
-            if not info.ok:
-                table.item(row, 0).setToolTip(info.error or "")
+
+            # ---- 数据源路径列（最后一列；同样首尾保留）----
+            # 放最后是因为它最长、且悬停也能看全：窗口不够宽时先牺牲它，
+            # 而不是把"问题摘要"挤到可视区外。
+            path_tip = display.name_tooltip(info.name, info.source)
+            self._fill_name_cell(table, row, 3, info.source, path_tip)
         table.blockSignals(False)
+
+        # ---- 问题摘要列 ----
+        # 单拆成 _refresh_layer_summary_column()：检查完成/结果过期时要单独
+        # 刷新它，不该为此重建整张表（会丢选中行与滚动位置）。
+        self._refresh_layer_summary_column()
+
         self._update_baseline_combo()
         # 列表变化后总体结论也要跟着刷新，否则列表已经清空、底部还写着
         # 上一次的"共 11 个图层"，读数直接对不上。
         self._update_overall_label()
+        # 首行填充后按实际列宽再省一次，保证窗口刚打开时就是首尾保留的效果
+        self._relayout_names(table, [0, 3])
+        if not self.infos:
+            table.setToolTip("待检查列表为空。\n"
+                             "可点「添加工程图层」「添加文件」或「添加文件夹」导入栅格。")
+        else:
+            table.setToolTip("")
+
+    def _refresh_layer_summary_column(self):
+        """只重算"问题摘要"列（UI-01），不动名称/路径/状态。
+
+        为什么单拆一个方法：检查完成与"结果过期"两处都需要更新摘要，
+        而它们都不应该重建整张表——重建会把用户选中的行和滚动位置清掉，
+        也可能让省略文本按旧宽度重算一遍、造成一次视觉跳动。
+        """
+        table = self.tblLayers
+        if table.rowCount() == 0:
+            return
+        verdict_by_key = {v.layer_key: v for v in getattr(self, "_verdicts", [])}
+        table.blockSignals(True)
+        try:
+            for row, info in enumerate(self.infos):
+                if row >= table.rowCount():
+                    break
+                verdict = verdict_by_key.get(info.key)
+                if not info.ok:
+                    text = display.elide_middle("读取失败：" + (info.error or ""), 44)
+                    status = STATUS_FAILED
+                    detail = "该文件无法读取，兼容性检查项均未执行。\n{}".format(
+                        info.error or "")
+                else:
+                    text, status, detail = display.layer_summary(
+                        verdict, self._rows, max_chars=44)
+                # F09 结果过期时在摘要前加标记：列表里看到的结论已经不是
+                # 当前规则的结论，这一点必须写在用户看得到的地方。
+                if self._checked and self._dirty and verdict is not None:
+                    text = "〔过期〕" + text
+                    detail = "当前显示的是上一次检查的结论，规则或数据已改动。" \
+                             "点击「重新检查」刷新。\n\n" + detail
+                item = self._item(text)
+                sbg, sfg = STATUS_STYLE.get(status, STATUS_STYLE[STATUS_SKIPPED])
+                item.setBackground(QBrush(sbg))
+                item.setForeground(QBrush(sfg))
+                tip_lines = [detail]
+                if verdict is not None and getattr(verdict, "counts", None):
+                    tip_lines += ["", "各状态计数：" + "，".join(
+                        "{} {}".format(k, v) for k, v in verdict.counts.items())]
+                tip_lines += ["", "（双击或选中后点「显示详情」可查看完整检查报告）"]
+                item.setToolTip("\n".join(tip_lines))
+                # 摘要列现在是第 1 列（紧跟名称，保证在窄面板里也可见）
+                table.setItem(row, 1, item)
+        finally:
+            table.blockSignals(False)
 
     def _update_baseline_combo(self):
         """刷新基准图层下拉框，尽量保留用户原来的选择。"""
@@ -642,6 +774,10 @@ class MainDialog(QDialog):
 
         self._refresh_result_table()
         self._refresh_info_table()
+        # UI-01：检查完成后刷新"问题摘要"列——它是从 verdict 推出来的，
+        # 只有在拿到结论之后才有内容。列表本身（含名称/路径）不重建，
+        # 用户的选中行与滚动位置因此保持不变。
+        self._refresh_layer_summary_column()
         self._update_overall_label()
         self._update_run_button()
         self._update_overlay_hint()
@@ -659,7 +795,14 @@ class MainDialog(QDialog):
         table.blockSignals(True)
         table.setRowCount(len(rows))
         for r, row in enumerate(rows):
-            table.setItem(r, 0, self._item(row.layer_name))
+            # UI-01：名称列同样做中间省略，完整名称+完整路径放进 tooltip。
+            # 关联对象仍挂在 UserRole 上，与显示文本无关。
+            name_item = self._fill_name_cell(
+                table, r, 0, row.layer_name,
+                display.name_tooltip(row.layer_name, row.source,
+                                     "判定规则：{}\n所用容差：{}"
+                                     .format(row.rule, row.tolerance)))
+            name_item.setData(Qt.ItemDataRole.UserRole, row)
             table.setItem(r, 1, self._item(row.item_label))
             status_item = self._item(row.status)
             bg, fg = STATUS_STYLE.get(row.status, STATUS_STYLE[STATUS_SKIPPED])
@@ -672,13 +815,10 @@ class MainDialog(QDialog):
             advice_item = self._item(advice.advice_for(row))
             advice_item.setToolTip(advice_item.text())
             table.setItem(r, 6, advice_item)
-            # 把完整对象挂到第一列，供"查看详情"取用；比反查下标更稳
-            table.item(r, 0).setData(Qt.ItemDataRole.UserRole, row)
-            table.item(r, 0).setToolTip("数据源：{}\n判定规则：{}\n所用容差：{}"
-                                        .format(row.source, row.rule,
-                                                row.tolerance))
         table.blockSignals(False)
         table.resizeRowsToContents()
+        # 填完后按当前列宽重算一次省略（列宽可能在表格为空时被拖过）
+        self._relayout_names(table, [0])
         self._refresh_filter_labels()
         self._update_empty_hint(len(rows))
 
@@ -939,7 +1079,12 @@ class MainDialog(QDialog):
         if not items:
             QMessageBox.information(self, "未选择", "请先选择一行结果。")
             return
-        row = items[0].data(Qt.ItemDataRole.UserRole)
+        # UI-01：不能直接读 selectedItems()[0] 的 UserRole——用户可能点的是
+        # 第 3 列的"本图层值"，那一列没有挂对象。统一回到第 0 列取，
+        # 因为完整对象只存在名称列上。
+        r = items[0].row()
+        anchor = self.tblResults.item(r, 0)
+        row = anchor.data(Qt.ItemDataRole.UserRole) if anchor is not None else None
         if row is None:
             return
 
@@ -1055,6 +1200,71 @@ class MainDialog(QDialog):
         item = QTableWidgetItem("" if text is None else str(text))
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
         return item
+
+    # ---- UI-01：名称列的中间省略 ----
+    # 完整文本存放在 UserRole+1（专用角色），显示文本只是它的省略版。
+    # 任何逻辑都不读显示文本：结果与图层的关联键始终是 layer_key，
+    # 所以省略、拖动、改列宽都不会影响筛选、详情与导出。
+    _FULL_TEXT_ROLE = Qt.ItemDataRole.UserRole + 1
+
+    @staticmethod
+    def _text_width(table, text):
+        """按表格当前字体量出文本像素宽度（不含单元格内边距）。"""
+        return table.fontMetrics().horizontalAdvance(text)
+
+    def _elide_for_column(self, table, col, text):
+        """把 text 省略到 col 列的可用宽度，保留首尾。"""
+        if not text:
+            return ""
+        # 左右各留 4 px 内边距，避免省略号紧贴边框被裁掉
+        avail = table.columnWidth(col) - 12
+        return display.elide_middle_to_width(
+            text, avail, lambda s: self._text_width(table, s))
+
+    def _fill_name_cell(self, table, row, col, text, tip):
+        """填一个"可省略的名称单元格"：显示省略版，记住完整版。"""
+        full = "" if text is None else str(text)
+        item = self._item(self._elide_for_column(table, col, full))
+        item.setData(self._FULL_TEXT_ROLE, full)
+        if tip:
+            item.setToolTip(tip)
+        table.setItem(row, col, item)
+        return item
+
+    def _relayout_names(self, table, cols):
+        """列宽变化后，按新宽度重算这些列的省略文本。
+
+        只改显示文本，不碰 UserRole 里的对象，也不再查任何数据，
+        因此拖动列宽是纯界面操作、零副作用。
+        """
+        if table.rowCount() == 0:
+            return
+        try:
+            table.blockSignals(True)
+            for col in cols:
+                for row in range(table.rowCount()):
+                    item = table.item(row, col)
+                    if item is None:
+                        continue
+                    full = item.data(self._FULL_TEXT_ROLE)
+                    if full is None:
+                        full = item.text()
+                        item.setData(self._FULL_TEXT_ROLE, full)
+                    new_text = self._elide_for_column(table, col, full)
+                    if item.text() != new_text:
+                        item.setText(new_text)
+        finally:
+            table.blockSignals(False)
+
+    def _on_layer_header_resized(self, col, _old, _new):
+        """待检查列表：只对名称列与路径列做重排，其它列不受影响。"""
+        if col in (0, 3):
+            self._relayout_names(self.tblLayers, [col])
+
+    def _on_result_header_resized(self, col, _old, _new):
+        """结果表：名称列（第 0 列）拖动后重排。"""
+        if col == 0:
+            self._relayout_names(self.tblResults, [col])
 
     def _set_busy(self, busy, message=""):
         """进入/退出"忙碌"状态：禁用会改数据的按钮，显示进度条。"""

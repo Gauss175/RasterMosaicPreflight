@@ -70,7 +70,7 @@ class FakeIface(object):
 def main():
     qgs = QgsApplication([], False)
     qgs.initQgis()
-    app = QApplication.instance() or QApplication([])
+    QApplication.instance() or QApplication([])
 
     print("\n[1] classFactory 返回值")
     import raster_mosaic_preflight as pkg
@@ -141,6 +141,7 @@ def main():
     original = PM.MainDialog
     PM.MainDialog = _BrokenDialog
     # 同时替换 QMessageBox，避免模态框阻塞
+
     class _MB(object):
         Critical = "critical"
         calls = []

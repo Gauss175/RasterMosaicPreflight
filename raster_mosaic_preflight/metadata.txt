@@ -2,8 +2,8 @@
 name=RasterMosaicPreflight
 qgisMinimumVersion=3.28
 qgisMaximumVersion=3.99
-description=Pre-flight compatibility checker for rasters before mosaicking: batch-reads CRS, resolution, band count, data type, NoData, extent and pixel-grid alignment, classifies each check as pass / warning / incompatible / failed, suggests a fix direction for every problem, filters results by status, draws layer extents on the map as read-only memory layers, and exports a CSV report. Read-only, never modifies source rasters. 栅格拼接前置检查工具：批量检查多幅栅格的 CRS、分辨率、波段数、数据类型、NoData、范围与网格对齐，判定通过/警告/不兼容/检查失败，给出处理建议，可按状态筛选，并把各栅格范围以只读内存图层画到地图上，导出 CSV 报告；只读不修改原始栅格。
-version=1.1.0
+description=Pre-flight compatibility checker for rasters before mosaicking: batch-reads CRS, resolution, band count, data type, NoData, extent and pixel-grid alignment, classifies each check as pass / warning / incompatible / failed, suggests a fix direction for every problem, filters results by status, draws layer extents on the map as read-only memory layers, and exports a CSV report. Read-only, never modifies source rasters. 栅格拼接前置检查工具：批量检查多幅栅格的 CRS、分辨率、波段数、数据类型、NoData、范围与网格对齐，判定通过/警告/不兼容/检查失败，给出处理建议，可按状态筛选，并把各栅格范围以只读内存图层画到地图上，导出 CSV 报告；待检查列表对超长文件名做首尾保留的中间省略，并直接给出每个图层的问题摘要。只读不修改原始栅格。
+version=1.2.0
 author=BinBin
 email=216529892+Gauss175@users.noreply.github.com
 about=Pre-flight compatibility checker for raster mosaicking. It is a checker, not a mosaicker: it reads raster metadata and reports whether the inputs are compatible, so you can fix problems before running a long mosaicking job.
@@ -39,5 +39,6 @@ deprecated=False
 tags=raster,mosaic,preflight,check,gdal,compatibility
 category=Plugins
 icon=icon.png
-changelog=1.1.0 第二版：新增 F06 栅格范围可视化、F07 处理建议提示、F08 结果筛选（含各类别计数）、F09 一键重新检查与结果过期提示、F10 检查配置保存/载入/恢复默认；全面适配 Qt6 强枚举写法（同时兼容 QGIS 3.x 的 PyQt5），修复 43 处枚举与成员访问报错。
+changelog=1.2.0 第三版（UI-01）：待检查列表改为「图层名称 / 问题摘要 / 读取状态 / 数据源路径」四列，主列表直接给出每个图层的问题摘要；长文件名改为中间省略（首尾保留），名称列可拖动改宽并随宽度重算，悬停显示完整名称与所在目录；筛选、详情与 CSV 导出仍基于内部路径标识，不受显示截断影响。
+    1.1.0 第二版：新增 F06 栅格范围可视化、F07 处理建议提示、F08 结果筛选（含各类别计数）、F09 一键重新检查与结果过期提示、F10 检查配置保存/载入/恢复默认；全面适配 Qt6 强枚举写法（同时兼容 QGIS 3.x 的 PyQt5），修复 43 处枚举与成员访问报错。
     1.0.0 首版：完成 F01—F05 核心功能。

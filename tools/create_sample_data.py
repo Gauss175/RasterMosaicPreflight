@@ -38,7 +38,6 @@ create_sample_data.py
 import os
 import sys
 import shutil
-import struct
 import random
 
 from osgeo import gdal, osr

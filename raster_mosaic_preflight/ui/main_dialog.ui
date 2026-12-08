@@ -126,12 +126,17 @@
             </column>
             <column>
              <property name="text">
-              <string>数据源路径</string>
+              <string>问题摘要</string>
              </property>
             </column>
             <column>
              <property name="text">
               <string>读取状态</string>
+             </property>
+            </column>
+            <column>
+             <property name="text">
+              <string>数据源路径</string>
              </property>
             </column>
            </widget>

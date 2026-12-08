@@ -57,7 +57,6 @@ import os
 import sys
 import csv
 import glob
-import shutil
 
 # ---------------------------------------------------------------------------
 # 1. 环境探测：GDAL 必装；PyQGIS 可选（缺失时退化为"只测 GDAL"模式）

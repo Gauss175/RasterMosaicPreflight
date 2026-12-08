@@ -8,7 +8,7 @@ import os
 import sys
 
 from qgis.PyQt.QtCore import QRectF, Qt
-from qgis.PyQt.QtGui import (QBrush, QColor, QFont, QImage, QPainter,
+from qgis.PyQt.QtGui import (QBrush, QColor, QImage, QPainter,
                              QPainterPath, QPen)
 
 OUT_DIR = sys.argv[1] if len(sys.argv) > 1 else "."

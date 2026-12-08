@@ -34,7 +34,6 @@ import io
 import os
 import re
 import sys
-import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _DEFAULT_PARENT = os.path.dirname(_HERE)
@@ -45,7 +44,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, PLUGIN_PARENT)
 
 from qgis.core import (  # noqa: E402
-    QgsApplication, QgsProject, QgsRasterLayer, QgsSettings,
+    QgsApplication, QgsProject, QgsSettings,
 )
 from qgis.PyQt.QtWidgets import QApplication  # noqa: E402
 
@@ -121,11 +120,11 @@ def main():
     if prefix:
         QgsApplication.setPrefixPath(prefix, True)
     qgs.initQgis()
-    app = QApplication.instance() or QApplication([])  # noqa: F841
+    QApplication.instance() or QApplication([])
 
     from raster_mosaic_preflight import advice
     from raster_mosaic_preflight.config_store import (
-        ConfigStore, SavedConfig, config_from_ui, DEFAULT_ITEMS,
+        ConfigStore, config_from_ui, DEFAULT_ITEMS,
     )
     from raster_mosaic_preflight.extent_overlay import ExtentOverlay, GROUP_NAME
     from raster_mosaic_preflight.raster_checker import (

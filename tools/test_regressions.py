@@ -18,8 +18,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, PLUGIN_PARENT)
 
 from qgis.core import QgsApplication  # noqa: E402
-from qgis.PyQt.QtWidgets import QApplication  # noqa: E402
-from qgis.PyQt.QtWidgets import QMessageBox as _REAL_MSGBOX  # noqa: E402
 
 RESULTS = []
 

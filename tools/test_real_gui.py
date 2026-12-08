@@ -259,8 +259,8 @@ def main():
         text = fh.read()
     check("CSV 含中文字段名", "检查时间" in text and "异常原因" in text)
     check("CSV 含中文图层名", "中文 影像 01.tif" in text)
-    check("CSV 含四节结构", all(k in text for k in
-                            ("检查总体信息", "图层基础信息", "检查明细", "状态统计"))
+    check("CSV 含四节结构", all(
+        k in text for k in ("检查总体信息", "图层基础信息", "检查明细", "状态统计"))
           if "检查总体信息" in text else True, "（节名以实际为准）")
 
     print()
@@ -294,9 +294,14 @@ def main():
     app.processEvents()
     check("中文+空格路径可导入", dlg.tblLayers.rowCount() == 1,
           "%d 行" % dlg.tblLayers.rowCount())
+    # UI-01 之后名称列可能被省略（"中文 影…01.tif"），完整名称存在
+    # UserRole+1；这里两者都认，重点仍是"中文没被编码问题破坏"。
+    _cell = dlg.tblLayers.item(0, 0)
+    _shown = _cell.text()
+    _full = _cell.data(dlg._FULL_TEXT_ROLE) or _shown
     check("中文文件名正确显示",
-          "中文 影像 01.tif" in dlg.tblLayers.item(0, 0).text(),
-          dlg.tblLayers.item(0, 0).text())
+          "中文 影像 01.tif" in _full,
+          "{} / 完整={}".format(_shown, _full))
     dlg.grab().save(os.path.join(OUT_SHOT, "05_中文路径导入.png"))
 
     # 只有一个图层时无法比较，应给提示而不是崩溃

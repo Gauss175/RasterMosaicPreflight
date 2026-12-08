@@ -168,16 +168,16 @@ class FakeIface(object):
 def main():
     qgs = QgsApplication([], False)
     qgs.initQgis()
-    app = QApplication.instance() or QApplication([])
+    QApplication.instance() or QApplication([])
 
     from raster_mosaic_preflight.ui.main_dialog import MainDialog
-    from raster_mosaic_preflight.raster_checker import (
-        STATUS_INCOMPAT, STATUS_FAILED, STATUS_PASS, STATUS_WARNING)
+    from raster_mosaic_preflight.raster_checker import STATUS_INCOMPAT
 
     print("\n[1] 构造对话框")
     dlg = MainDialog(FakeIface())
     check(dlg is not None, "MainDialog 构造成功")
-    check(dlg.tblLayers.columnCount() == 3, "待检查表 3 列")
+    # UI-01：新增第 4 列"问题摘要"（长名称场景下不必点开详情就能看出问题）
+    check(dlg.tblLayers.columnCount() == 4, "待检查表 4 列（含问题摘要）")
     check(dlg.tblResults.columnCount() == 7, "结果表 7 列（1.1 新增处理建议列）")
     check(dlg.tblInfo.columnCount() == 14, "基础信息表 14 列")
     check(dlg.btnExport.isEnabled() is False, "初始状态导出按钮禁用")
